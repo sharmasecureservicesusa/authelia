@@ -1,17 +1,32 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
-	"context"
 	"fmt"
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	"github.com/go-rod/rod"
 )
 
-func (wds *WebDriverSession) doChangeMethod(ctx context.Context, t *testing.T, method string) {
-	err := wds.WaitElementLocatedByID(ctx, t, "methods-button").Click()
-	require.NoError(t, err)
-	wds.WaitElementLocatedByID(ctx, t, "methods-dialog")
-	err = wds.WaitElementLocatedByID(ctx, t, fmt.Sprintf("%s-option", method)).Click()
-	require.NoError(t, err)
+func (rs *RodSession) doChangeMethod(t *testing.T, page *rod.Page, method string) {
+	rs.ClickElementLocatedByID(t, page, "methods-button")
+	rs.WaitElementLocatedByID(t, page, "methods-dialog")
+	rs.ClickElementLocatedByID(t, page, fmt.Sprintf("%s-option", method))
+}
+
+func (rs *RodSession) doChangeDevice(t *testing.T, page *rod.Page, deviceID string) {
+	rs.ClickElementLocatedByID(t, page, "selection-link")
+	rs.doSelectDevice(t, page, deviceID)
+}
+
+func (rs *RodSession) doSelectDevice(t *testing.T, page *rod.Page, deviceID string) {
+	rs.WaitElementLocatedByID(t, page, "device-selection")
+	rs.ClickElementLocatedByID(t, page, fmt.Sprintf("device-%s", deviceID))
+}
+
+func (rs *RodSession) doClickButton(t *testing.T, page *rod.Page, buttonID string) {
+	rs.ClickElementLocatedByID(t, page, buttonID)
 }

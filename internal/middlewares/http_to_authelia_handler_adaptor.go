@@ -1,9 +1,16 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package middlewares
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
+	"unsafe"
 
 	"github.com/valyala/fasthttp"
 )
@@ -11,26 +18,94 @@ import (
 // AutheliaHandlerFunc is used with the NewHTTPToAutheliaHandlerAdaptor to encapsulate a func.
 type AutheliaHandlerFunc func(ctx *AutheliaCtx, rw http.ResponseWriter, r *http.Request)
 
-type netHTTPBody struct {
-	b []byte
-}
+// NewHTTPToAutheliaHandlerAdaptor creates a new adaptor given the AutheliaHandlerFunc.
+func NewHTTPToAutheliaHandlerAdaptor(handler AutheliaHandlerFunc) RequestHandler {
+	return func(ctx *AutheliaCtx) {
+		body := ctx.PostBody()
 
-// Read reads the body.
-func (r *netHTTPBody) Read(p []byte) (int, error) {
-	if len(r.b) == 0 {
-		return 0, io.EOF
+		proto := bytesToString(ctx.Request.Header.Protocol())
+
+		major, minor, ok := http.ParseHTTPVersion(proto)
+		if !ok {
+			switch proto {
+			case strProtoHTTP2:
+				major, minor = 2, 0
+			default:
+				proto, major, minor = strProtoHTTP11, 1, 1
+			}
+		}
+
+		r := &http.Request{
+			Header:        make(http.Header),
+			TLS:           ctx.TLSConnectionState(),
+			Proto:         proto,
+			ProtoMajor:    major,
+			ProtoMinor:    minor,
+			ContentLength: int64(len(body)),
+			Method:        bytesToString(ctx.Method()),
+			Host:          bytesToString(ctx.GetXForwardedHost()),
+			RequestURI:    bytesToString(ctx.RequestURI()),
+			RemoteAddr:    ctx.RemoteAddr().String(),
+			Body:          io.NopCloser(bytes.NewReader(body)),
+		}
+
+		for k, v := range ctx.Request.Header.All() {
+			key := bytesToString(k)
+			value := bytesToString(v)
+
+			switch key {
+			case fasthttp.HeaderTransferEncoding:
+				r.TransferEncoding = append(r.TransferEncoding, value)
+			default:
+				if key == fasthttp.HeaderCookie {
+					value = strings.Clone(value)
+				}
+
+				r.Header.Add(key, value)
+			}
+		}
+
+		// The host and scheme of the request are those of the X-Forwarded-Host and X-Forwarded-Proto headers, falling
+		// back to the Host header and the connection, which are the values the issuer is derived and validated from.
+		// The wrapped handlers reconstruct the request URL from these, for example to match the target URI of an RFC
+		// 9449 DPoP proof, so they must agree with the issuer rather than with the Host header the proxy forwarded.
+		r.Header.Set(fasthttp.HeaderXForwardedProto, string(ctx.XForwardedProto()))
+
+		var (
+			uri *url.URL
+			err error
+		)
+
+		if uri, err = url.ParseRequestURI(r.RequestURI); err != nil {
+			ctx.GetLogger().Errorf("Cannot parse requestURI %q: %s", r.RequestURI, err)
+			ctx.Error("Internal Server Error", fasthttp.StatusInternalServerError)
+
+			return
+		}
+
+		r.URL = uri
+
+		var rw netHTTPResponseWriter
+
+		handler(ctx, &rw, r.WithContext(ctx))
+
+		ctx.SetStatusCode(rw.StatusCode())
+
+		for key, values := range rw.Header() {
+			for i, value := range values {
+				switch i {
+				case 0:
+					ctx.Response.Header.Set(key, value)
+				default:
+					ctx.Response.Header.Add(key, value)
+				}
+			}
+		}
+
+		if rw.body != nil {
+			_, _ = ctx.Write(rw.body)
+		}
 	}
-
-	n := copy(p, r.b)
-	r.b = r.b[n:]
-
-	return n, nil
-}
-
-// Close closes the body.
-func (r *netHTTPBody) Close() error {
-	r.b = r.b[:0]
-	return nil
 }
 
 type netHTTPResponseWriter struct {
@@ -48,7 +123,7 @@ func (w *netHTTPResponseWriter) StatusCode() int {
 	return w.statusCode
 }
 
-// Header returns the http.Header.
+// Header returns the [http.Header].
 func (w *netHTTPResponseWriter) Header() http.Header {
 	if w.h == nil {
 		w.h = make(http.Header)
@@ -57,8 +132,13 @@ func (w *netHTTPResponseWriter) Header() http.Header {
 	return w.h
 }
 
-// WriteHeader needs to be documented TODO: document it.
+// WriteHeader writes the status code. Only the first final status code has an effect, and an informational status code
+// is replaced by a later one, which matches the net/http semantics the wrapped handlers are written against.
 func (w *netHTTPResponseWriter) WriteHeader(statusCode int) {
+	if w.statusCode >= http.StatusOK {
+		return
+	}
+
 	w.statusCode = statusCode
 }
 
@@ -68,58 +148,6 @@ func (w *netHTTPResponseWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// NewHTTPToAutheliaHandlerAdaptor creates a new adaptor given the AutheliaHandlerFunc.
-func NewHTTPToAutheliaHandlerAdaptor(h AutheliaHandlerFunc) RequestHandler {
-	return func(ctx *AutheliaCtx) {
-		var r http.Request
-
-		body := ctx.PostBody()
-		r.Method = string(ctx.Method())
-		r.Proto = "HTTP/1.1"
-		r.ProtoMajor = 1
-		r.ProtoMinor = 1
-		r.RequestURI = string(ctx.RequestURI())
-		r.ContentLength = int64(len(body))
-		r.Host = string(ctx.Host())
-		r.RemoteAddr = ctx.RemoteAddr().String()
-
-		hdr := make(http.Header)
-		ctx.Request.Header.VisitAll(func(k, v []byte) {
-			sk := string(k)
-			sv := string(v)
-			switch sk {
-			case "Transfer-Encoding":
-				r.TransferEncoding = append(r.TransferEncoding, sv)
-			default:
-				hdr.Set(sk, sv)
-			}
-		})
-
-		r.Header = hdr
-		r.Body = &netHTTPBody{body}
-		rURL, err := url.ParseRequestURI(r.RequestURI)
-
-		if err != nil {
-			ctx.Logger.Errorf("cannot parse requestURI %q: %s", r.RequestURI, err)
-			ctx.RequestCtx.Error("Internal Server Error", fasthttp.StatusInternalServerError)
-
-			return
-		}
-
-		r.URL = rURL
-
-		var w netHTTPResponseWriter
-
-		h(ctx, &w, r.WithContext(ctx))
-
-		ctx.SetStatusCode(w.StatusCode())
-
-		for k, vv := range w.Header() {
-			for _, v := range vv {
-				ctx.Response.Header.Set(k, v)
-			}
-		}
-
-		ctx.Write(w.body) //nolint:errcheck
-	}
+func bytesToString(b []byte) string {
+	return unsafe.String(unsafe.SliceData(b), len(b))
 }

@@ -1,7 +1,20 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package notification
+
+import (
+	"context"
+	"net/mail"
+
+	"github.com/authelia/authelia/v4/internal/model"
+	"github.com/authelia/authelia/v4/internal/templates"
+)
 
 // Notifier interface for sending the identity verification link.
 type Notifier interface {
-	Send(recipient, subject, body, htmlBody string) error
-	StartupCheck() (bool, error)
+	model.StartupCheck
+
+	Send(ctx context.Context, recipient mail.Address, subject string, et *templates.EmailTemplate, data any) (err error)
 }

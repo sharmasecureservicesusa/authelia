@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
@@ -7,11 +11,13 @@ import (
 )
 
 type OIDCTraefikSuite struct {
-	*SeleniumSuite
+	*RodSuite
 }
 
 func NewOIDCTraefikSuite() *OIDCTraefikSuite {
-	return &OIDCTraefikSuite{SeleniumSuite: new(SeleniumSuite)}
+	return &OIDCTraefikSuite{
+		RodSuite: NewRodSuite(oidcTraefikSuiteName),
+	}
 }
 
 func (s *OIDCTraefikSuite) TestOIDCScenario() {

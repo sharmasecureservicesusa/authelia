@@ -1,156 +1,175 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package session
 
 import (
+	"context"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/valyala/fasthttp"
 
-	"github.com/authelia/authelia/internal/authentication"
-	"github.com/authelia/authelia/internal/authorization"
-	"github.com/authelia/authelia/internal/configuration/schema"
+	"github.com/authelia/authelia/v4/internal/clock"
+	"github.com/authelia/authelia/v4/internal/configuration/schema"
+	"github.com/authelia/authelia/v4/internal/random"
 )
 
-func TestShouldInitializerSession(t *testing.T) {
-	ctx := &fasthttp.RequestCtx{}
-	configuration := schema.SessionConfiguration{}
-	configuration.Domain = testDomain
-	configuration.Name = testName
-	configuration.Expiration = testExpiration
+func TestNewProvider(t *testing.T) {
+	config := &schema.Configuration{
+		Session: schema.Session{
+			Secret: testSecret,
+			Cookies: []schema.SessionCookie{
+				{
+					SessionCookieCommon: schema.SessionCookieCommon{Name: testName, SameSite: "lax", Expiration: testExpiration},
+					Domain:              testDomain,
+				},
+				{
+					SessionCookieCommon: schema.SessionCookieCommon{Name: "other_session", SameSite: "strict", Expiration: testExpiration},
+					Domain:              "example.org",
+				},
+			},
+		},
+	}
 
-	provider := NewProvider(configuration, nil)
-	session, err := provider.GetSession(ctx)
+	provider, err := NewProvider(config, newTestHMACKeys(), clock.New(), random.NewMathematical(), newTestRepository())
+
 	require.NoError(t, err)
+	require.NotNil(t, provider)
 
-	assert.Equal(t, NewDefaultUserSession(), session)
+	testCases := []struct {
+		name     string
+		domain   string
+		expected string
+		err      string
+	}{
+		{"ShouldReturnStrategyForFirstDomain", testDomain, testName, ""},
+		{"ShouldReturnStrategyForSecondDomain", "example.org", "other_session", ""},
+		{"ShouldReturnErrorForUnknownDomain", "example.net", "", "not found"},
+		{"ShouldReturnErrorForSubdomainOfConfiguredDomain", "sub.example.com", "", "not found"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			strategy, err := provider.GetStrategy(tc.domain)
+
+			if tc.err != "" {
+				assert.EqualError(t, err, tc.err)
+				assert.Nil(t, strategy)
+
+				return
+			}
+
+			require.NoError(t, err)
+			require.NotNil(t, strategy)
+
+			assert.Equal(t, tc.domain, strategy.GetConfig().Domain)
+			assert.Equal(t, tc.expected, strategy.GetConfig().Name)
+		})
+	}
 }
 
-func TestShouldUpdateSession(t *testing.T) {
-	ctx := &fasthttp.RequestCtx{}
+func TestDefaultProvider_StartupCheck(t *testing.T) {
+	provider, err := NewProvider(&schema.Configuration{Session: schema.Session{Secret: testSecret}}, newTestHMACKeys(), clock.New(), random.NewMathematical(), newTestRepository())
 
-	configuration := schema.SessionConfiguration{}
-	configuration.Domain = testDomain
-	configuration.Name = testName
-	configuration.Expiration = testExpiration
-
-	provider := NewProvider(configuration, nil)
-	session, _ := provider.GetSession(ctx)
-
-	session.Username = testUsername
-	session.AuthenticationLevel = authentication.TwoFactor
-
-	err := provider.SaveSession(ctx, session)
 	require.NoError(t, err)
 
-	session, err = provider.GetSession(ctx)
-	require.NoError(t, err)
+	defaultProvider, ok := provider.(*DefaultProvider)
+	require.True(t, ok)
 
-	assert.Equal(t, UserSession{
-		Username:            testUsername,
-		AuthenticationLevel: authentication.TwoFactor,
-	}, session)
+	assert.NoError(t, defaultProvider.StartupCheck())
+
+	_, err = defaultProvider.GetStrategy(testDomain)
+	assert.EqualError(t, err, "not found")
 }
 
-func TestShouldSetSessionAuthenticationLevels(t *testing.T) {
-	ctx := &fasthttp.RequestCtx{}
-	configuration := schema.SessionConfiguration{}
+func TestDefaultProviderDestroyByUsername(t *testing.T) {
+	testCases := []struct {
+		Name       string
+		Repository func(base *testRepository) Repository
+		Exclude    bool
+		Expected   string
+		Remaining  int
+	}{
+		{
+			Name:       "ShouldDestroySessionsOnEveryDomain",
+			Repository: nil,
+			Exclude:    false,
+			Expected:   "",
+			Remaining:  1,
+		},
+		{
+			Name:       "ShouldKeepTheExcludedSession",
+			Repository: nil,
+			Exclude:    true,
+			Expected:   "",
+			Remaining:  2,
+		},
+		{
+			Name: "ShouldAttemptEveryDomainAndJoinTheFailures",
+			Repository: func(base *testRepository) Repository {
+				return &destroyFailingRepository{testRepository: base, lookup: true}
+			},
+			Exclude: false,
+			Expected: "error destroying the sessions on the cookie domain 'example.com': error occurred retrieving the sessions from backend: lookup failed\n" +
+				"error destroying the sessions on the cookie domain 'example.org': error occurred retrieving the sessions from backend: lookup failed",
+			Remaining: 3,
+		},
+	}
 
-	timeOneFactor := time.Unix(1625048140, 0)
-	timeTwoFactor := time.Unix(1625048150, 0)
-	timeZeroFactor := time.Unix(0, 0)
+	for _, tc := range testCases {
+		t.Run(tc.Name, func(t *testing.T) {
+			base := newTestRepository()
 
-	configuration.Domain = testDomain
-	configuration.Name = testName
-	configuration.Expiration = testExpiration
+			var repository Repository = base
 
-	provider := NewProvider(configuration, nil)
-	session, _ := provider.GetSession(ctx)
+			if tc.Repository != nil {
+				repository = tc.Repository(base)
+			}
 
-	session.SetOneFactor(timeOneFactor, &authentication.UserDetails{Username: testUsername}, false)
+			provider := &DefaultProvider{strategies: map[string]Strategy{}}
 
-	err := provider.SaveSession(ctx, session)
-	require.NoError(t, err)
+			for _, domain := range []string{"example.org", testDomain} {
+				provider.strategies[domain] = newTestStrategyWithRepository(t, repository, func(config *schema.SessionCookie) {
+					config.Domain = domain
+				})
+			}
 
-	session, err = provider.GetSession(ctx)
-	require.NoError(t, err)
+			var exclude []string
 
-	authAt, err := session.AuthenticatedTime(authorization.OneFactor)
-	assert.NoError(t, err)
-	assert.Equal(t, timeOneFactor, authAt)
+			for _, session := range []struct{ domain, username string }{{testDomain, testUsername}, {"example.org", testUsername}, {"example.org", "fred"}} {
+				strategy, err := provider.GetStrategy(session.domain)
+				require.NoError(t, err)
 
-	authAt, err = session.AuthenticatedTime(authorization.TwoFactor)
-	assert.NoError(t, err)
-	assert.Equal(t, timeZeroFactor, authAt)
+				userSession := strategy.New(session.username)
 
-	authAt, err = session.AuthenticatedTime(authorization.Denied)
-	assert.EqualError(t, err, "invalid authorization level")
-	assert.Equal(t, timeZeroFactor, authAt)
+				require.NoError(t, strategy.Save(newTestContext(), &userSession))
 
-	assert.Equal(t, UserSession{
-		Username:                  testUsername,
-		AuthenticationLevel:       authentication.OneFactor,
-		LastActivity:              timeOneFactor.Unix(),
-		FirstFactorAuthnTimestamp: timeOneFactor.Unix(),
-	}, session)
+				if tc.Exclude && session.domain == "example.org" && session.username == testUsername {
+					exclude = append(exclude, userSession.PublicID)
+				}
+			}
 
-	session.SetTwoFactor(timeTwoFactor)
+			err := provider.DestroyByUsername(context.Background(), testUsername, exclude...)
 
-	err = provider.SaveSession(ctx, session)
-	require.NoError(t, err)
+			if tc.Expected == "" {
+				assert.NoError(t, err)
+			} else {
+				assert.EqualError(t, err, tc.Expected)
+			}
 
-	session, err = provider.GetSession(ctx)
-	require.NoError(t, err)
-
-	assert.Equal(t, UserSession{
-		Username:                   testUsername,
-		AuthenticationLevel:        authentication.TwoFactor,
-		LastActivity:               timeTwoFactor.Unix(),
-		FirstFactorAuthnTimestamp:  timeOneFactor.Unix(),
-		SecondFactorAuthnTimestamp: timeTwoFactor.Unix(),
-	}, session)
-
-	authAt, err = session.AuthenticatedTime(authorization.OneFactor)
-	assert.NoError(t, err)
-	assert.Equal(t, timeOneFactor, authAt)
-
-	authAt, err = session.AuthenticatedTime(authorization.TwoFactor)
-	assert.NoError(t, err)
-	assert.Equal(t, timeTwoFactor, authAt)
-
-	authAt, err = session.AuthenticatedTime(authorization.Denied)
-	assert.EqualError(t, err, "invalid authorization level")
-	assert.Equal(t, timeZeroFactor, authAt)
+			assert.Len(t, base.data, tc.Remaining)
+		})
+	}
 }
 
-func TestShouldDestroySessionAndWipeSessionData(t *testing.T) {
-	ctx := &fasthttp.RequestCtx{}
-	configuration := schema.SessionConfiguration{}
-	configuration.Domain = testDomain
-	configuration.Name = testName
-	configuration.Expiration = testExpiration
+func TestNewProviderShouldReturnCodecErrors(t *testing.T) {
+	keys := newTestHMACKeys()
+	keys.SessionCSRF = nil
 
-	provider := NewProvider(configuration, nil)
-	session, err := provider.GetSession(ctx)
-	require.NoError(t, err)
+	provider, err := NewProvider(&schema.Configuration{Session: schema.Session{Secret: testSecret}}, keys, clock.New(), random.NewMathematical(), newTestRepository())
 
-	session.Username = testUsername
-	session.AuthenticationLevel = authentication.TwoFactor
-
-	err = provider.SaveSession(ctx, session)
-	require.NoError(t, err)
-
-	newUserSession, err := provider.GetSession(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, testUsername, newUserSession.Username)
-	assert.Equal(t, authentication.TwoFactor, newUserSession.AuthenticationLevel)
-
-	err = provider.DestroySession(ctx)
-	require.NoError(t, err)
-
-	newUserSession, err = provider.GetSession(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, "", newUserSession.Username)
-	assert.Equal(t, authentication.NotAuthenticated, newUserSession.AuthenticationLevel)
+	assert.Nil(t, provider)
+	assert.EqualError(t, err, "error occurred creating the session codec: every hmac key is required")
 }

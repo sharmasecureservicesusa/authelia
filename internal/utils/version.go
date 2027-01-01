@@ -1,6 +1,11 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package utils
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 )
@@ -32,15 +37,15 @@ var BuildNumber = "0"
 // Version returns the Authelia version.
 //
 // The format of the string is dependent on the values in BuildState. If tagged and clean are present it returns the
-// BuildTag i.e. v1.0.0. If dirty and tagged are present it returns <BuildTag>-dirty. Otherwise the following is the
+// BuildTag i.e. v1.0.0. If dirty and tagged are present it returns <BuildTag>-dirty. Otherwise, the following is the
 // format: untagged-<BuildTag>-dirty-<BuildExtra> (<BuildBranch>, <BuildCommit>).
-//
 func Version() (versionString string) {
-	return version(BuildTag, BuildState, BuildCommit, BuildBranch, BuildExtra)
+	return VersionAdv(BuildTag, BuildState, BuildCommit, BuildBranch, BuildExtra)
 }
 
-func version(tag, state, commit, branch, extra string) (version string) {
-	b := strings.Builder{}
+// VersionAdv takes inputs to generate the version.
+func VersionAdv(tag, state, commit, branch, extra string) (version string) {
+	buf := bytes.NewBuffer(nil)
 
 	states := strings.Split(state, " ")
 
@@ -48,41 +53,45 @@ func version(tag, state, commit, branch, extra string) (version string) {
 	isTagged := IsStringInSlice(tagged, states)
 
 	if isClean && isTagged {
-		b.WriteString(tag)
+		buf.WriteString(tag)
 
 		if extra != "" {
-			b.WriteRune('-')
-			b.WriteString(extra)
+			buf.WriteRune('-')
+			buf.WriteString(extra)
 		}
 
-		return b.String()
+		return buf.String()
 	}
 
 	if isTagged && !isClean {
-		b.WriteString(tag)
-		b.WriteString("-dirty")
+		buf.WriteString(tag)
+		buf.WriteString("-dirty")
 
-		return b.String()
+		return buf.String()
 	}
 
 	if !isTagged {
-		b.WriteString("untagged-")
+		buf.WriteString("untagged-")
 	}
 
-	b.WriteString(tag)
+	buf.WriteString(tag)
 
 	if !isClean {
-		b.WriteString("-dirty")
+		buf.WriteString("-dirty")
 	}
 
 	if extra != "" {
-		b.WriteRune('-')
-		b.WriteString(extra)
+		buf.WriteRune('-')
+		buf.WriteString(extra)
 	}
 
-	b.WriteString(fmt.Sprintf(" (%s, %s)", branch, commitShort(commit)))
+	if Dev {
+		buf.WriteString("-dev")
+	}
 
-	return b.String()
+	_, _ = fmt.Fprint(buf, " (", branch, ", ", commitShort(commit), ")")
+
+	return buf.String()
 }
 
 func commitShort(commitLong string) (commit string) {

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
@@ -7,19 +11,25 @@ import (
 )
 
 type KubernetesSuite struct {
-	*SeleniumSuite
+	*RodSuite
 }
 
 func NewKubernetesSuite() *KubernetesSuite {
-	return &KubernetesSuite{SeleniumSuite: new(SeleniumSuite)}
+	return &KubernetesSuite{
+		RodSuite: NewRodSuite(kubernetesSuiteName),
+	}
 }
 
-func (s *KubernetesSuite) TestOneFactorScenario() {
-	suite.Run(s.T(), NewOneFactorScenario())
+func (s *KubernetesSuite) Test1FAScenario() {
+	suite.Run(s.T(), New1FAScenario())
 }
 
-func (s *KubernetesSuite) TestTwoFactorScenario() {
-	suite.Run(s.T(), NewTwoFactorScenario())
+func (s *KubernetesSuite) Test2FATOTPScenario() {
+	suite.Run(s.T(), New2FATOTPScenario())
+}
+
+func (s *KubernetesSuite) TestChangePasswordScenario() {
+	suite.Run(s.T(), NewChangePasswordScenario(NewPasswordChangeRequiredKubernetesLDAPBackend()))
 }
 
 func (s *KubernetesSuite) TestRedirectionURLScenario() {

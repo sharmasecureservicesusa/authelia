@@ -1,9 +1,11 @@
-import React from "react";
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
 
-import { mount } from "enzyme";
+import { render } from "@testing-library/react";
 
 import FailureIcon from "@components/FailureIcon";
 
 it("renders without crashing", () => {
-    mount(<FailureIcon />);
+    render(<FailureIcon />);
 });

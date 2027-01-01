@@ -1,16 +1,20 @@
-import "@utils/AssetPath";
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
 
-import React from "react";
+import { StrictMode } from "react";
 
-import ReactDOM from "react-dom";
+import { createRoot } from "react-dom/client";
 
 import "@root/index.css";
 import App from "@root/App";
-import * as serviceWorker from "@root/serviceWorker";
+import "@i18n/index";
+import { registerRateLimitInterceptor } from "@services/RateLimit";
 
-ReactDOM.render(<App />, document.getElementById("root"));
+registerRateLimitInterceptor();
 
-// If you want your app to work offline and load faster, you can change
-// unregister() to register() below. Note this comes with some pitfalls.
-// Learn more about service workers: https://bit.ly/CRA-PWA
-serviceWorker.unregister();
+createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+        <App />
+    </StrictMode>,
+);

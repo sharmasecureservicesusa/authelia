@@ -1,18 +1,15 @@
-import React from "react";
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
 
-import { useTheme, Typography, Grid } from "@material-ui/core";
-import ReactLoading from "react-loading";
+import { useTranslation } from "react-i18next";
+
+import BaseLoadingPage from "@views/LoadingPage/BaseLoadingPage";
 
 const LoadingPage = function () {
-    const theme = useTheme();
-    return (
-        <Grid container alignItems="center" justify="center" style={{ minHeight: "100vh" }}>
-            <Grid item style={{ textAlign: "center", display: "inline-block" }}>
-                <ReactLoading width={64} height={64} color={theme.custom.loadingBar} type="bars" />
-                <Typography>Loading...</Typography>
-            </Grid>
-        </Grid>
-    );
+    const { t: translate } = useTranslation();
+
+    return <BaseLoadingPage message={translate("Loading")} />;
 };
 
 export default LoadingPage;

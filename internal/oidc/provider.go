@@ -1,109 +1,76 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package oidc
 
 import (
+	"context"
+	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 
-	"github.com/ory/fosite/compose"
-	"github.com/ory/herodot"
+	oauthelia2 "authelia.com/provider/oauth2"
 
-	"github.com/authelia/authelia/internal/configuration/schema"
-	"github.com/authelia/authelia/internal/utils"
+	"github.com/authelia/authelia/v4/internal/configuration/schema"
+	"github.com/authelia/authelia/v4/internal/storage"
+	"github.com/authelia/authelia/v4/internal/templates"
 )
 
 // NewOpenIDConnectProvider new-ups a OpenIDConnectProvider.
-func NewOpenIDConnectProvider(configuration *schema.OpenIDConnectConfiguration) (provider OpenIDConnectProvider, err error) {
-	provider = OpenIDConnectProvider{
-		Fosite: nil,
+func NewOpenIDConnectProvider(config *schema.Configuration, store storage.Provider, templates *templates.Provider) (provider *OpenIDConnectProvider, err error) {
+	if config == nil || config.IdentityProviders.OIDC == nil {
+		return nil, nil
 	}
 
-	if configuration == nil {
-		return provider, nil
+	var idjag *IDJAGConfig
+
+	if idjag, err = NewIDJAGConfig(config.IdentityProviders.OIDC); err != nil {
+		return nil, fmt.Errorf("error occurred initializing the identity assertion authorization grant: %w", err)
 	}
 
-	provider.Store, err = NewOpenIDConnectStore(configuration)
-	if err != nil {
-		return provider, err
+	issuer := NewIssuer(config.IdentityProviders.OIDC.JSONWebKeys)
+
+	provider = &OpenIDConnectProvider{
+		Issuer: issuer,
+		Config: NewConfig(config.IdentityProviders.OIDC, issuer, templates),
 	}
 
-	composeConfiguration := &compose.Config{
-		AccessTokenLifespan:        configuration.AccessTokenLifespan,
-		AuthorizeCodeLifespan:      configuration.AuthorizeCodeLifespan,
-		IDTokenLifespan:            configuration.IDTokenLifespan,
-		RefreshTokenLifespan:       configuration.RefreshTokenLifespan,
-		SendDebugMessagesToClients: configuration.EnableClientDebugMessages,
-		MinParameterEntropy:        configuration.MinimumParameterEntropy,
+	provider.MTLS.ConnectionVerified = newMTLSConnectionVerified(config)
+
+	provider.IDJAG = idjag
+	provider.Store = NewStore(config, store, provider.Config)
+
+	provider.Provider = oauthelia2.New(provider.Store, provider.Config)
+
+	provider.LoadHandlers(provider.Store)
+
+	var issuers []*url.URL
+
+	for _, cookie := range config.Session.Cookies {
+		if cookie.AutheliaURL == nil {
+			continue
+		}
+
+		if !slices.ContainsFunc(issuers, func(u *url.URL) bool { return u.String() == cookie.AutheliaURL.String() }) {
+			issuers = append(issuers, cookie.AutheliaURL)
+		}
 	}
 
-	keyManager, err := NewKeyManagerWithConfiguration(configuration)
-	if err != nil {
-		return provider, err
+	if err = provider.ValidateSecurityProfiles(context.Background(), issuers...); err != nil {
+		return nil, fmt.Errorf("error occurred validating the security profiles: %w", err)
 	}
-
-	provider.KeyManager = keyManager
-
-	key, err := provider.KeyManager.GetActivePrivateKey()
-	if err != nil {
-		return provider, err
-	}
-
-	strategy := &compose.CommonStrategy{
-		CoreStrategy: compose.NewOAuth2HMACStrategy(
-			composeConfiguration,
-			[]byte(utils.HashSHA256FromString(configuration.HMACSecret)),
-			nil,
-		),
-		OpenIDConnectTokenStrategy: compose.NewOpenIDConnectStrategy(
-			composeConfiguration,
-			key,
-		),
-		JWTStrategy: provider.KeyManager.Strategy(),
-	}
-
-	provider.Fosite = compose.Compose(
-		composeConfiguration,
-		provider.Store,
-		strategy,
-		AutheliaHasher{},
-
-		/*
-			These are the OAuth2 and OpenIDConnect factories. Order is important (the OAuth2 factories at the top must
-			be before the OpenIDConnect factories) and taken directly from fosite.compose.ComposeAllEnabled. The
-			commented factories are not enabled as we don't yet use them but are still here for reference purposes.
-		*/
-		compose.OAuth2AuthorizeExplicitFactory,
-		compose.OAuth2AuthorizeImplicitFactory,
-		compose.OAuth2ClientCredentialsGrantFactory,
-		compose.OAuth2RefreshTokenGrantFactory,
-		compose.OAuth2ResourceOwnerPasswordCredentialsFactory,
-		// compose.RFC7523AssertionGrantFactory,
-
-		compose.OpenIDConnectExplicitFactory,
-		compose.OpenIDConnectImplicitFactory,
-		compose.OpenIDConnectHybridFactory,
-		compose.OpenIDConnectRefreshFactory,
-
-		compose.OAuth2TokenIntrospectionFactory,
-		compose.OAuth2TokenRevocationFactory,
-
-		// compose.OAuth2PKCEFactory,
-	)
-
-	provider.herodot = herodot.NewJSONWriter(nil)
 
 	return provider, nil
 }
 
-// Write writes data with herodot.JSONWriter.
-func (p OpenIDConnectProvider) Write(w http.ResponseWriter, r *http.Request, e interface{}, opts ...herodot.EncoderOptions) {
-	p.herodot.Write(w, r, e, opts...)
-}
-
-// WriteError writes an error with herodot.JSONWriter.
-func (p OpenIDConnectProvider) WriteError(w http.ResponseWriter, r *http.Request, err error, opts ...herodot.Option) {
-	p.herodot.WriteError(w, r, err, opts...)
-}
-
-// WriteErrorCode writes an error with an error code with herodot.JSONWriter.
-func (p OpenIDConnectProvider) WriteErrorCode(w http.ResponseWriter, r *http.Request, code int, err error, opts ...herodot.Option) {
-	p.herodot.WriteErrorCode(w, r, code, err, opts...)
+// WriteDynamicAuthorizeError writes the authorization error appropriate for the given requester.
+func (p *OpenIDConnectProvider) WriteDynamicAuthorizeError(ctx Context, rw http.ResponseWriter, requester oauthelia2.Requester, err error) {
+	switch r := requester.(type) {
+	case oauthelia2.DeviceAuthorizeRequester:
+		p.WriteRFC8628UserAuthorizeError(ctx, rw, r, err)
+	case oauthelia2.AuthorizeRequester:
+		p.WriteAuthorizeError(ctx, rw, r, err)
+	}
 }

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
@@ -7,19 +11,21 @@ import (
 )
 
 type DockerSuite struct {
-	*SeleniumSuite
+	*RodSuite
 }
 
 func NewDockerSuite() *DockerSuite {
-	return &DockerSuite{SeleniumSuite: new(SeleniumSuite)}
+	return &DockerSuite{
+		RodSuite: NewRodSuite(dockerSuiteName),
+	}
 }
 
-func (s *DockerSuite) TestOneFactorScenario() {
-	suite.Run(s.T(), NewOneFactorScenario())
+func (s *DockerSuite) Test1FAScenario() {
+	suite.Run(s.T(), New1FAScenario())
 }
 
-func (s *DockerSuite) TestTwoFactorScenario() {
-	suite.Run(s.T(), NewTwoFactorScenario())
+func (s *DockerSuite) Test2FATOTPScenario() {
+	suite.Run(s.T(), New2FATOTPScenario())
 }
 
 func TestDockerSuite(t *testing.T) {

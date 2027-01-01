@@ -1,48 +1,37 @@
-import React from "react";
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
 
-import { Grid, makeStyles, Button } from "@material-ui/core";
-import { useHistory } from "react-router";
+import { useTranslation } from "react-i18next";
 
-import { LogoutRoute as SignOutRoute } from "@constants/Routes";
-import LoginLayout from "@layouts/LoginLayout";
+import LogoutButton from "@components/LogoutButton";
+import MinimalLayout from "@layouts/MinimalLayout";
+import { UserInfo } from "@models/UserInfo";
 import Authenticated from "@views/LoginPortal/Authenticated";
 
 export interface Props {
-    name: string;
+    userInfo: UserInfo;
 }
 
 const AuthenticatedView = function (props: Props) {
-    const style = useStyles();
-    const history = useHistory();
-
-    const handleLogoutClick = () => {
-        history.push(SignOutRoute);
-    };
+    const { t: translate } = useTranslation();
 
     return (
-        <LoginLayout id="authenticated-stage" title={`Hi ${props.name}`} showBrand>
-            <Grid container>
-                <Grid item xs={12}>
-                    <Button color="secondary" onClick={handleLogoutClick} id="logout-button">
-                        Logout
-                    </Button>
-                </Grid>
-                <Grid item xs={12} className={style.mainContainer}>
+        <MinimalLayout
+            id={"authenticated-view"}
+            title={`${translate("Hi")} ${props.userInfo.display_name}`}
+            userInfo={props.userInfo}
+        >
+            <div className="flex flex-col items-center justify-center">
+                <div className="w-full">
+                    <LogoutButton />
+                </div>
+                <div className="my-4 w-full rounded-[10px] border border-border p-8">
                     <Authenticated />
-                </Grid>
-            </Grid>
-        </LoginLayout>
+                </div>
+            </div>
+        </MinimalLayout>
     );
 };
 
 export default AuthenticatedView;
-
-const useStyles = makeStyles((theme) => ({
-    mainContainer: {
-        border: "1px solid #d6d6d6",
-        borderRadius: "10px",
-        padding: theme.spacing(4),
-        marginTop: theme.spacing(2),
-        marginBottom: theme.spacing(2),
-    },
-}));

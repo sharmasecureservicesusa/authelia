@@ -1,7 +1,12 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"testing"
 	"time"
@@ -10,73 +15,112 @@ import (
 )
 
 type OneFactorOnlySuite struct {
-	suite.Suite
+	*RodSuite
 }
 
-type OneFactorOnlyWebSuite struct {
-	*SeleniumSuite
+func NewOneFactorOnlySuite() *OneFactorOnlySuite {
+	return &OneFactorOnlySuite{
+		RodSuite: NewRodSuite(oneFactorOnlySuiteName),
+	}
 }
 
-func NewOneFactorOnlyWebSuite() *OneFactorOnlyWebSuite {
-	return &OneFactorOnlyWebSuite{SeleniumSuite: new(SeleniumSuite)}
-}
+func (s *OneFactorOnlySuite) SetupSuite() {
+	s.BaseSuite.SetupSuite()
 
-func (s *OneFactorOnlyWebSuite) SetupSuite() {
-	wds, err := StartWebDriver()
-
+	browser, err := NewRodSession(RodSessionWithCredentials(s))
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	s.WebDriverSession = wds
+	s.RodSession = browser
 }
 
-func (s *OneFactorOnlyWebSuite) TearDownSuite() {
-	err := s.WebDriverSession.Stop()
-
+func (s *OneFactorOnlySuite) TearDownSuite() {
+	err := s.Stop()
 	if err != nil {
 		log.Fatal(err)
 	}
 }
 
-func (s *OneFactorOnlyWebSuite) SetupTest() {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+func (s *OneFactorOnlySuite) SetupTest() {
+	s.doSetupTest(HomeBaseURL)
+}
 
-	s.doLogout(ctx, s.T())
+func (s *OneFactorOnlySuite) TearDownTest() {
+	s.collectCoverage(s.Page)
+	s.MustClose()
 }
 
 // No target url is provided, then the user should be redirect to the default url.
-func (s *OneFactorOnlyWebSuite) TestShouldRedirectUserToDefaultURL() {
+func (s *OneFactorOnlySuite) TestShouldRedirectUserToDefaultURL() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 
-	s.doLoginOneFactor(ctx, s.T(), "john", "password", false, "")
-	s.verifyURLIs(ctx, s.T(), HomeBaseURL+"/")
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
+
+	s.doLoginOneFactor(s.T(), s.Context(ctx), "john", "password", false, BaseDomain, "")
+	s.verifyIsHome(s.T(), s.Context(ctx))
 }
 
 // Unsafe URL is provided, then the user should be redirect to the default url.
-func (s *OneFactorOnlyWebSuite) TestShouldRedirectUserToDefaultURLWhenURLIsUnsafe() {
+func (s *OneFactorOnlySuite) TestShouldRedirectUserToDefaultURLWhenURLIsUnsafe() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 
-	s.doLoginOneFactor(ctx, s.T(), "john", "password", false, "http://unsafe.local")
-	s.verifyURLIs(ctx, s.T(), HomeBaseURL+"/")
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
+
+	s.doLoginOneFactor(s.T(), s.Context(ctx), "john", "password", false, BaseDomain, "http://unsafe.local")
+	s.verifyIsHome(s.T(), s.Context(ctx))
 }
 
 // When use logged in and visit the portal again, she gets redirect to the authenticated view.
-func (s *OneFactorOnlyWebSuite) TestShouldDisplayAuthenticatedView() {
+func (s *OneFactorOnlySuite) TestShouldDisplayAuthenticatedView() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 
-	s.doLoginOneFactor(ctx, s.T(), "john", "password", false, "http://unsafe.local")
-	s.verifyURLIs(ctx, s.T(), HomeBaseURL+"/")
-	s.doVisit(s.T(), GetLoginBaseURL())
-	s.verifyIsAuthenticatedPage(ctx, s.T())
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
+
+	s.doLoginOneFactor(s.T(), s.Context(ctx), "john", "password", false, BaseDomain, "")
+	s.verifyIsHome(s.T(), s.Context(ctx))
+	s.doVisit(s.T(), s.Context(ctx), GetLoginBaseURL(BaseDomain))
+	s.verifyIsAuthenticatedPage(s.T(), s.Context(ctx))
 }
 
-func (s *OneFactorOnlySuite) TestWeb() {
-	suite.Run(s.T(), NewOneFactorOnlyWebSuite())
+func (s *OneFactorOnlySuite) TestShouldRedirectAlreadyAuthenticatedUser() {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
+
+	s.doLoginOneFactor(s.T(), s.Context(ctx), "john", "password", false, BaseDomain, "")
+	s.verifyIsHome(s.T(), s.Context(ctx))
+
+	s.doVisit(s.T(), s.Context(ctx), fmt.Sprintf("%s?rd=https://singlefactor.example.com:8080/secret.html", GetLoginBaseURL(BaseDomain)))
+	s.verifySecretAuthorized(s.T(), s.Context(ctx))
+	s.verifyURLIs(s.T(), s.Context(ctx), "https://singlefactor.example.com:8080/secret.html")
+}
+
+func (s *OneFactorOnlySuite) TestShouldNotRedirectAlreadyAuthenticatedUserToUnsafeURL() {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
+
+	s.doLoginOneFactor(s.T(), s.Context(ctx), "john", "password", false, BaseDomain, "")
+	s.verifyIsHome(s.T(), s.Context(ctx))
+
+	s.doVisit(s.T(), s.Context(ctx), fmt.Sprintf("%s?rd=https://secure.example.local:8080", GetLoginBaseURL(BaseDomain)))
+	s.verifyNotificationDisplayed(s.T(), s.Context(ctx), "Redirection was determined to be unsafe and aborted ensure the redirection URL is correct")
 }
 
 func TestOneFactorOnlySuite(t *testing.T) {
@@ -84,5 +128,5 @@ func TestOneFactorOnlySuite(t *testing.T) {
 		t.Skip("skipping suite test in short mode")
 	}
 
-	suite.Run(t, new(OneFactorOnlySuite))
+	suite.Run(t, NewOneFactorOnlySuite())
 }

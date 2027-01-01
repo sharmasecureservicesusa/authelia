@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
@@ -11,50 +15,52 @@ import (
 )
 
 type RedirectionURLScenario struct {
-	*SeleniumSuite
+	*RodSuite
 }
 
 func NewRedirectionURLScenario() *RedirectionURLScenario {
 	return &RedirectionURLScenario{
-		SeleniumSuite: new(SeleniumSuite),
+		RodSuite: NewRodSuite(""),
 	}
 }
 
-func (rus *RedirectionURLScenario) SetupSuite() {
-	wds, err := StartWebDriver()
-
+func (s *RedirectionURLScenario) SetupSuite() {
+	browser, err := NewRodSession(RodSessionWithCredentials(s))
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	rus.WebDriverSession = wds
+	s.RodSession = browser
 }
 
-func (rus *RedirectionURLScenario) TearDownSuite() {
-	err := rus.WebDriverSession.Stop()
-
+func (s *RedirectionURLScenario) TearDownSuite() {
+	err := s.Stop()
 	if err != nil {
 		log.Fatal(err)
 	}
 }
 
-func (rus *RedirectionURLScenario) SetupTest() {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	rus.doLogout(ctx, rus.T())
-	rus.doVisit(rus.T(), HomeBaseURL)
-	rus.verifyIsHome(ctx, rus.T())
+func (s *RedirectionURLScenario) SetupTest() {
+	s.doSetupTest(HomeBaseURL)
 }
 
-func (rus *RedirectionURLScenario) TestShouldVerifyCustomURLParametersArePropagatedAfterRedirection() {
+func (s *RedirectionURLScenario) TearDownTest() {
+	s.collectCoverage(s.Page)
+	s.MustClose()
+}
+
+func (s *RedirectionURLScenario) TestShouldVerifyCustomURLParametersArePropagatedAfterRedirection() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
 
 	targetURL := fmt.Sprintf("%s/secret.html?myparam=test", SingleFactorBaseURL)
-	rus.doLoginOneFactor(ctx, rus.T(), "john", "password", false, targetURL)
-	rus.verifySecretAuthorized(ctx, rus.T())
-	rus.verifyURLIs(ctx, rus.T(), targetURL)
+	s.doLoginOneFactor(s.T(), s.Context(ctx), "john", "password", false, BaseDomain, targetURL)
+	s.verifySecretAuthorized(s.T(), s.Context(ctx))
+	s.verifyURLIs(s.T(), s.Context(ctx), targetURL)
 }
 
 func TestRedirectionURLScenario(t *testing.T) {

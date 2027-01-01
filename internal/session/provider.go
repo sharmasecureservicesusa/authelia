@@ -1,169 +1,86 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package session
 
 import (
-	"crypto/x509"
-	"encoding/json"
-	"time"
+	"context"
+	"errors"
+	"fmt"
+	"sort"
 
-	fasthttpsession "github.com/fasthttp/session/v2"
-	"github.com/fasthttp/session/v2/providers/memory"
-	"github.com/fasthttp/session/v2/providers/redis"
-	"github.com/valyala/fasthttp"
-
-	"github.com/authelia/authelia/internal/configuration/schema"
-	"github.com/authelia/authelia/internal/logging"
-	"github.com/authelia/authelia/internal/utils"
+	"github.com/authelia/authelia/v4/internal/clock"
+	"github.com/authelia/authelia/v4/internal/configuration/schema"
+	"github.com/authelia/authelia/v4/internal/random"
 )
 
-// Provider a session provider.
-type Provider struct {
-	sessionHolder *fasthttpsession.Session
-	RememberMe    time.Duration
-	Inactivity    time.Duration
+// NewProvider returns a new Provider with a Strategy for every configured session cookie domain, each sharing the
+// Codec derived from the session secret and HMAC keys.
+func NewProvider(config *schema.Configuration, keys HMACKeys, clock clock.Provider, random random.Provider, repository Repository) (provider Provider, err error) {
+	var (
+		codec Codec
+	)
+
+	if codec, err = NewCodec(config.Session.Secret, keys, random); err != nil {
+		return nil, err
+	}
+
+	strategies := make(map[string]Strategy, len(config.Session.Cookies))
+
+	userAgentState := config.IdentityProviders.OIDC != nil && config.IdentityProviders.OIDC.SessionManagement.Enabled
+
+	for _, cookie := range config.Session.Cookies {
+		strategies[cookie.Domain] = NewStrategy(cookie, clock, codec, repository, WithUserAgentState(userAgentState))
+	}
+
+	return &DefaultProvider{strategies: strategies}, nil
 }
 
-// NewProvider instantiate a session provider given a configuration.
-func NewProvider(configuration schema.SessionConfiguration, certPool *x509.CertPool) *Provider {
-	providerConfig := NewProviderConfig(configuration, certPool)
-
-	provider := new(Provider)
-	provider.sessionHolder = fasthttpsession.New(providerConfig.config)
-
-	logger := logging.Logger()
-
-	duration, err := utils.ParseDurationString(configuration.RememberMeDuration)
-	if err != nil {
-		logger.Fatal(err)
-	}
-
-	provider.RememberMe = duration
-
-	duration, err = utils.ParseDurationString(configuration.Inactivity)
-	if err != nil {
-		logger.Fatal(err)
-	}
-
-	provider.Inactivity = duration
-
-	var providerImpl fasthttpsession.Provider
-
-	switch {
-	case providerConfig.redisConfig != nil:
-		providerImpl, err = redis.New(*providerConfig.redisConfig)
-		if err != nil {
-			logger.Fatal(err)
-		}
-	case providerConfig.redisSentinelConfig != nil:
-		providerImpl, err = redis.NewFailoverCluster(*providerConfig.redisSentinelConfig)
-		if err != nil {
-			logger.Fatal(err)
-		}
-	default:
-		providerImpl, err = memory.New(memory.Config{})
-		if err != nil {
-			logger.Fatal(err)
-		}
-	}
-
-	err = provider.sessionHolder.SetProvider(providerImpl)
-	if err != nil {
-		logger.Fatal(err)
-	}
-
-	return provider
+// DefaultProvider is the default Provider which resolves a Strategy from the cookie domain of a request.
+type DefaultProvider struct {
+	strategies map[string]Strategy
 }
 
-// GetSession return the user session from a request.
-func (p *Provider) GetSession(ctx *fasthttp.RequestCtx) (UserSession, error) {
-	store, err := p.sessionHolder.Get(ctx)
-
-	if err != nil {
-		return NewDefaultUserSession(), err
-	}
-
-	userSessionJSON, ok := store.Get(userSessionStorerKey).([]byte)
-
-	// If userSession is not yet defined we create the new session with default values
-	// and save it in the store.
-	if !ok {
-		userSession := NewDefaultUserSession()
-
-		store.Set(userSessionStorerKey, userSession)
-
-		return userSession, nil
-	}
-
-	var userSession UserSession
-	err = json.Unmarshal(userSessionJSON, &userSession)
-
-	if err != nil {
-		return NewDefaultUserSession(), err
-	}
-
-	return userSession, nil
-}
-
-// SaveSession save the user session.
-func (p *Provider) SaveSession(ctx *fasthttp.RequestCtx, userSession UserSession) error {
-	store, err := p.sessionHolder.Get(ctx)
-
-	if err != nil {
-		return err
-	}
-
-	userSessionJSON, err := json.Marshal(userSession)
-
-	if err != nil {
-		return err
-	}
-
-	store.Set(userSessionStorerKey, userSessionJSON)
-
-	err = p.sessionHolder.Save(ctx, store)
-
-	if err != nil {
-		return err
-	}
-
+// StartupCheck implements the Provider interface.
+func (d DefaultProvider) StartupCheck() (err error) {
 	return nil
 }
 
-// RegenerateSession regenerate a session ID.
-func (p *Provider) RegenerateSession(ctx *fasthttp.RequestCtx) error {
-	err := p.sessionHolder.Regenerate(ctx)
+// GetStrategy returns the Strategy configured for the given cookie domain, returning an error when the domain has no
+// configured session cookie.
+func (d DefaultProvider) GetStrategy(domain string) (strategy Strategy, err error) {
+	var ok bool
 
-	return err
-}
-
-// DestroySession destroy a session ID and delete the cookie.
-func (p *Provider) DestroySession(ctx *fasthttp.RequestCtx) error {
-	return p.sessionHolder.Destroy(ctx)
-}
-
-// UpdateExpiration update the expiration of the cookie and session.
-func (p *Provider) UpdateExpiration(ctx *fasthttp.RequestCtx, expiration time.Duration) error {
-	store, err := p.sessionHolder.Get(ctx)
-
-	if err != nil {
-		return err
+	if strategy, ok = d.strategies[domain]; ok {
+		return strategy, nil
 	}
 
-	err = store.SetExpiration(expiration)
-
-	if err != nil {
-		return err
-	}
-
-	return p.sessionHolder.Save(ctx, store)
+	return nil, errors.New("not found")
 }
 
-// GetExpiration get the expiration of the current session.
-func (p *Provider) GetExpiration(ctx *fasthttp.RequestCtx) (time.Duration, error) {
-	store, err := p.sessionHolder.Get(ctx)
+// DestroyByUsername implements the Provider interface. The domains are visited in a sorted order so the joined
+// failures are reported deterministically.
+func (d DefaultProvider) DestroyByUsername(ctx context.Context, username string, exclude ...string) (err error) {
+	domains := make([]string, 0, len(d.strategies))
 
-	if err != nil {
-		return time.Duration(0), err
+	for domain := range d.strategies {
+		domains = append(domains, domain)
 	}
 
-	return store.GetExpiration(), nil
+	sort.Strings(domains)
+
+	var errs []error
+
+	for _, domain := range domains {
+		if err = d.strategies[domain].DestroyByUsername(ctx, username, exclude...); err != nil {
+			errs = append(errs, fmt.Errorf("error destroying the sessions on the cookie domain '%s': %w", domain, err))
+		}
+	}
+
+	return errors.Join(errs...)
 }
+
+var (
+	_ Provider = (*DefaultProvider)(nil)
+)

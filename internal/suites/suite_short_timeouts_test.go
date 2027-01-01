@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
@@ -7,11 +11,13 @@ import (
 )
 
 type ShortTimeoutsSuite struct {
-	*SeleniumSuite
+	*RodSuite
 }
 
 func NewShortTimeoutsSuite() *ShortTimeoutsSuite {
-	return &ShortTimeoutsSuite{SeleniumSuite: new(SeleniumSuite)}
+	return &ShortTimeoutsSuite{
+		RodSuite: NewRodSuite(shortTimeoutsSuiteName),
+	}
 }
 
 func (s *ShortTimeoutsSuite) TestDefaultRedirectionURLScenario() {

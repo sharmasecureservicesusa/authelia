@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
@@ -9,58 +13,56 @@ import (
 	"testing"
 	"time"
 
-	mapset "github.com/deckarep/golang-set"
-	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
-	"github.com/tebeka/selenium"
 )
 
 type CustomHeadersScenario struct {
-	*SeleniumSuite
+	*RodSuite
 }
 
 func NewCustomHeadersScenario() *CustomHeadersScenario {
 	return &CustomHeadersScenario{
-		SeleniumSuite: new(SeleniumSuite),
+		RodSuite: NewRodSuite(""),
 	}
 }
 
 func (s *CustomHeadersScenario) SetupSuite() {
-	wds, err := StartWebDriver()
-
+	browser, err := NewRodSession(RodSessionWithCredentials(s))
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	s.WebDriverSession = wds
+	s.RodSession = browser
 }
 
 func (s *CustomHeadersScenario) TearDownSuite() {
-	err := s.WebDriverSession.Stop()
-
+	err := s.Stop()
 	if err != nil {
 		log.Fatal(err)
 	}
 }
 
 func (s *CustomHeadersScenario) SetupTest() {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	s.doSetupTest(HomeBaseURL)
+}
 
-	s.doLogout(ctx, s.T())
-	s.doVisit(s.T(), HomeBaseURL)
-	s.verifyIsHome(ctx, s.T())
+func (s *CustomHeadersScenario) TearDownTest() {
+	s.collectCoverage(s.Page)
+	s.MustClose()
 }
 
 func (s *CustomHeadersScenario) TestShouldNotForwardCustomHeaderForUnauthenticatedUser() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 
-	s.doVisit(s.T(), fmt.Sprintf("%s/headers", PublicBaseURL))
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
 
-	body, err := s.WebDriver().FindElement(selenium.ByTagName, "body")
+	s.doVisit(s.T(), s.Context(ctx), fmt.Sprintf("%s/headers", PublicBaseURL))
+
+	body, err := s.Context(ctx).Element("body")
 	s.Assert().NoError(err)
-	s.WaitElementTextContains(ctx, s.T(), body, "\"Host\"")
 
 	b, err := body.Text()
 	s.Assert().NoError(err)
@@ -71,10 +73,10 @@ func (s *CustomHeadersScenario) TestShouldNotForwardCustomHeaderForUnauthenticat
 }
 
 type Headers struct {
-	ForwardedEmail  string `json:"Remote-Email"`
-	ForwardedGroups string `json:"Remote-Groups"`
-	ForwardedName   string `json:"Remote-Name"`
-	ForwardedUser   string `json:"Remote-User"`
+	ForwardedEmail  []string `json:"Remote-Email"`
+	ForwardedGroups []string `json:"Remote-Groups"`
+	ForwardedName   []string `json:"Remote-Name"`
+	ForwardedUser   []string `json:"Remote-User"`
 }
 
 type HeadersPayload struct {
@@ -82,46 +84,44 @@ type HeadersPayload struct {
 }
 
 func (s *CustomHeadersScenario) TestShouldForwardCustomHeaderForAuthenticatedUser() {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 
-	expectedGroups := mapset.NewSetWith("dev", "admins")
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
+
+	expectedGroups := []string{"dev", "admins"}
 
 	targetURL := fmt.Sprintf("%s/headers", PublicBaseURL)
-	s.doLoginOneFactor(ctx, s.T(), "john", "password", false, targetURL)
-	s.verifyURLIs(ctx, s.T(), targetURL)
+	s.doLoginOneFactor(s.T(), s.Context(ctx), "john", "password", false, BaseDomain, targetURL)
+	s.verifyIsPublic(s.T(), s.Context(ctx))
 
-	err := s.Wait(ctx, func(d selenium.WebDriver) (bool, error) {
-		body, err := s.WebDriver().FindElement(selenium.ByTagName, "body")
-		if err != nil {
-			return false, err
-		}
+	body, err := s.Context(ctx).Element("body")
+	s.Assert().NoError(err)
+	s.Assert().NotNil(body)
 
-		if body == nil {
-			return false, nil
-		}
+	content, err := body.Text()
+	s.Assert().NoError(err)
+	s.Assert().NotNil(content)
 
-		content, err := body.Text()
-		if err != nil {
-			return false, err
-		}
+	payload := HeadersPayload{}
+	s.Require().NoError(json.Unmarshal([]byte(content), &payload))
 
-		payload := HeadersPayload{}
-		if err := json.Unmarshal([]byte(content), &payload); err != nil {
-			return false, err
-		}
+	s.Require().NotEmpty(payload.Headers.ForwardedUser)
+	s.Require().NotEmpty(payload.Headers.ForwardedGroups)
+	s.Require().NotEmpty(payload.Headers.ForwardedName)
+	s.Require().NotEmpty(payload.Headers.ForwardedEmail)
 
-		groups := strings.Split(payload.Headers.ForwardedGroups, ",")
-		actualGroups := mapset.NewSet()
-		for _, group := range groups {
-			actualGroups.Add(group)
-		}
+	groups := strings.Split(payload.Headers.ForwardedGroups[0], ",")
 
-		return strings.Contains(payload.Headers.ForwardedUser, "john") && expectedGroups.Equal(actualGroups) &&
-			strings.Contains(payload.Headers.ForwardedName, "John Doe") && strings.Contains(payload.Headers.ForwardedEmail, "john.doe@authelia.com"), nil
-	})
+	s.Assert().Equal("john", payload.Headers.ForwardedUser[0])
+	s.Assert().Equal("John Doe", payload.Headers.ForwardedName[0])
+	s.Assert().Equal("john.doe@authelia.com", payload.Headers.ForwardedEmail[0])
 
-	require.NoError(s.T(), err)
+	for _, group := range expectedGroups {
+		s.Assert().Contains(groups, group)
+	}
 }
 
 func TestCustomHeadersScenario(t *testing.T) {

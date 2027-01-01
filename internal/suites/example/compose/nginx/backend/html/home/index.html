@@ -1,9 +1,30 @@
-<!DOCTYPE>
+<!--
+SPDX-FileCopyrightText: 2026 Authelia
+
+SPDX-License-Identifier: Apache-2.0
+-->
+
+<!DOCTYPE html>
 <html>
 
 <head>
   <title>Home page</title>
   <link rel="icon" href="/icon.png" type="image/png" />
+  <script>
+    window.onload = () =>{
+      /**
+       * this section renames example.com for the real hostname
+       * it's required for multi cookie domain suite
+       * */
+      const hostname = window.location.hostname
+      const protocol = window.location.protocol
+      const port = window.location.port
+      const domain = hostname.replace(/^\w+\.(.+)$/i, "$1")
+      const newDomain = `${domain}:${port}`
+      document.body.innerHTML = document.body.innerHTML.replace(/example.com:8080/ig, newDomain)
+    }
+
+  </script>
 </head>
 
 <body>
@@ -20,6 +41,9 @@
     </li>
     <li>
       singlefactor.example.com <a href="https://singlefactor.example.com:8080/secret.html"> / secret.html</a>
+    </li>
+    <li>
+      deny.example.com <a href="https://deny.example.com:8080/secret.html"> / secret.html</a>
     </li>
     <li>
       dev.example.com
@@ -65,6 +89,9 @@
 
   You can also log off by visiting the following <a
     href="https://login.example.com:8080/logout?rd=https://home.example.com:8080/">link</a>.
+    <br/>
+    You can also access phpLDAPadmin at <a
+    href="http://localhost:9090" target="_blank">localhost:9090</a>.
 
   <h1>List of users</h1>
   Here is the list of credentials you can log in with to test access control.<br />

@@ -1,17 +1,26 @@
-FROM golang:1.16-alpine
+# SPDX-FileCopyrightText: 2026 Authelia
+#
+# SPDX-License-Identifier: Apache-2.0
+
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
 
 ARG USER_ID
 ARG GROUP_ID
 
-RUN addgroup --gid ${GROUP_ID} dev && \
+RUN if getent group ${GROUP_ID} >/dev/null; then delgroup "$(getent group ${GROUP_ID} | cut -d: -f1)"; fi && \
+    if getent passwd ${USER_ID} >/dev/null; then deluser "$(getent passwd ${USER_ID} | cut -d: -f1)"; fi && \
+    addgroup --gid ${GROUP_ID} dev && \
     adduser --uid ${USER_ID} -G dev -D dev && \
-    apk --no-cache add git
+    apk --no-cache add gcc git musl-dev
 
-RUN mkdir -p /config && chown dev:dev /config
+RUN \
+	mkdir -p /config && chown dev:dev /config
 
 USER dev
 
-ENV PATH="/app:${PATH}"
+ENV PATH="/app:${PATH}" \
+	GOCACHE="/go/cache/go-build" \
+	X_AUTHELIA_CONFIG="/config/configuration.yml"
 
 VOLUME /config
 

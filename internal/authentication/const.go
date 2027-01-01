@@ -1,71 +1,321 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package authentication
 
 import (
 	"errors"
-)
 
-// Level is the type representing a level of authentication.
-type Level int
-
-const (
-	// NotAuthenticated if the user is not authenticated yet.
-	NotAuthenticated Level = iota
-	// OneFactor if the user has passed first factor only.
-	OneFactor Level = iota
-	// TwoFactor if the user has passed two factors.
-	TwoFactor Level = iota
+	"golang.org/x/text/encoding/unicode"
 )
 
 const (
-	// TOTP Method using Time-Based One-Time Password applications like Google Authenticator.
-	TOTP = "totp"
-	// U2F Method using U2F devices like Yubikeys.
-	U2F = "u2f"
-	// Push Method using Duo application to receive push notifications.
-	Push = "mobile_push"
+	ldapSupportedLDAPVersionAttribute    = "supportedLDAPVersion"
+	ldapSupportedFeaturesAttribute       = "supportedFeatures"
+	ldapSupportedSASLMechanismsAttribute = "supportedSASLMechanisms"
+)
+
+const (
+	ldapVendorNameAttribute          = "vendorName"
+	ldapVendorVersionAttribute       = "vendorVersion"
+	ldapDomainFunctionalityAttribute = "domainFunctionality"
+	ldapForestFunctionalityAttribute = "forestFunctionality"
+	ldapObjectClassAttribute         = "objectClass"
+
+	ldapVendorNameMicrosoftCorporation = "Microsoft Corporation"
+	ldapVendorNameOpenLDAP             = "OpenLDAP"
+	ldapVendorOpenLDAPObjectClass      = "OpenLDAProotDSE"
 )
 
 const (
 	ldapSupportedExtensionAttribute = "supportedExtension"
-	ldapOIDPasswdModifyExtension    = "1.3.6.1.4.1.4203.1.11.1" // http://oidref.com/1.3.6.1.4.1.4203.1.11.1
+
+	// LDAP Extension OID: Password Modify Extended Operation.
+	//
+	// See the linked documents for more information.
+	//
+	// RFC3062: https://datatracker.ietf.org/doc/html/rfc3062
+	//
+	// OID Reference: http://oidref.com/1.3.6.1.4.1.4203.1.11.1
+	ldapOIDExtensionPwdModify = "1.3.6.1.4.1.4203.1.11.1"
+
+	// LDAP Extension OID: Transport Layer Security.
+	//
+	// See the linked documents for more information.
+	//
+	// RFC2830: https://datatracker.ietf.org/doc/html/rfc2830
+	//
+	// OID Reference: https://oidref.com/1.3.6.1.4.1.1466.20037
+	ldapOIDExtensionTLS = "1.3.6.1.4.1.1466.20037"
+
+	// LDAP Extension OID: Who Am I?
+	//
+	// See the linked documents for more information.
+	//
+	// RFC4532: https://datatracker.ietf.org/doc/html/rfc4532
+	//
+	// OID Reference: https://oidref.com/1.3.6.1.4.1.4203.1.11.3
+	ldapOIDExtensionWhoAmI = "1.3.6.1.4.1.4203.1.11.3"
 )
-
-// PossibleMethods is the set of all possible 2FA methods.
-var PossibleMethods = []string{TOTP, U2F, Push}
-
-// CryptAlgo the crypt representation of an algorithm used in the prefix of the hash.
-type CryptAlgo string
 
 const (
-	// HashingAlgorithmArgon2id Argon2id hash identifier.
-	HashingAlgorithmArgon2id CryptAlgo = argon2id
-	// HashingAlgorithmSHA512 SHA512 hash identifier.
-	HashingAlgorithmSHA512 CryptAlgo = "6"
+	ldapSupportedControlAttribute = "supportedControl"
+
+	// LDAP Control OID: Microsoft Password Policy Hints.
+	//
+	// See the linked documents for more information.
+	//
+	// MS ADTS: https://docs.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/4add7bce-e502-4e0f-9d69-1a3f153713e2
+	//
+	// OID Reference: https://oidref.com/1.2.840.113556.1.4.2239
+	ldapOIDControlMsftServerPolicyHints = "1.2.840.113556.1.4.2239"
+
+	// LDAP Control OID: Microsoft Password Policy Hints (deprecated).
+	//
+	// See the linked documents for more information.
+	//
+	// MS ADTS: https://docs.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/49751d58-8115-4277-8faf-64c83a5f658f
+	//
+	// OID Reference: https://oidref.com/1.2.840.113556.1.4.2066
+	ldapOIDControlMsftServerPolicyHintsDeprecated = "1.2.840.113556.1.4.2066"
 )
 
-// These are the default values from the upstream crypt module we use them to for GetInt
-// and they need to be checked when updating github.com/simia-tech/crypt.
 const (
-	HashingDefaultArgon2idTime        = 1
-	HashingDefaultArgon2idMemory      = 32 * 1024
-	HashingDefaultArgon2idParallelism = 4
-	HashingDefaultArgon2idKeyLength   = 32
-	HashingDefaultSHA512Iterations    = 5000
+	ldapAttributeUnicodePwd   = "unicodePwd"
+	ldapAttributeUserPassword = "userPassword"
+
+	ldapAttrCommonName  = "cn"
+	ldapAttrObjectClass = "objectClass"
+
+	ldapAttributeMember         = "member"
+	ldapAttributeMemberUID      = "memberUid"
+	ldapAttributeUniqueMember   = "uniqueMember"
+	ldapAttributeSAMAccountName = "sAMAccountName"
+
+	ldapObjectClassGroupOfNames       = "groupOfNames"
+	ldapObjectClassGroupOfUniqueNames = "groupOfUniqueNames"
+	ldapObjectClassPosixGroup         = "posixGroup"
+	ldapObjectClassTop                = "top"
 )
 
-// HashingPossibleSaltCharacters represents valid hashing runes.
-var HashingPossibleSaltCharacters = []rune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/")
+const (
+	ldapBaseObjectFilter = "(objectClass=*)"
+)
 
-// ErrUserNotFound indicates the user wasn't found in the authentication backend.
-var ErrUserNotFound = errors.New("user not found")
+const ldapSearchPagingSize uint32 = 500
 
-const argon2id = "argon2id"
-const sha512 = "sha512"
+// The sentinels substituted for the user placeholders of the groups filter when deciding whether it can be batched.
+const (
+	ldapGroupsBatchSentinelDN       = "authelia-batch-sentinel-dn"
+	ldapGroupsBatchSentinelUsername = "authelia-batch-sentinel-username"
+	ldapGroupsBatchSentinelMemberOf = "authelia-batch-sentinel-memberof"
+)
 
-const testPassword = "my;secure*password"
+const (
+	ldapPlaceholderInput                             = "{input}"
+	ldapPlaceholderDistinguishedName                 = "{dn}"
+	ldapPlaceholderMemberOfDistinguishedName         = "{memberof:dn}"
+	ldapPlaceholderMemberOfRelativeDistinguishedName = "{memberof:rdn}"
+	ldapPlaceholderUsername                          = "{username}"
+	ldapPlaceholderDateTimeGeneralized               = "{date-time:generalized}"
+	ldapPlaceholderDateTimeMicrosoftNTTimeEpoch      = "{date-time:microsoft-nt}"
+	ldapPlaceholderDateTimeUnixEpoch                 = "{date-time:unix}"
+	ldapPlaceholderDistinguishedNameAttribute        = "{distinguished_name_attribute}"
+	ldapPlaceholderUsernameAttribute                 = "{username_attribute}"
+	ldapPlaceholderDisplayNameAttribute              = "{display_name_attribute}"
+	ldapPlaceholderMailAttribute                     = "{mail_attribute}"
+	ldapPlaceholderMemberOfAttribute                 = "{member_of_attribute}"
+)
+
+const (
+	ldapGeneralizedTimeDateTimeFormat = "20060102150405.0Z"
+)
+
+const (
+	none = "none"
+)
+
+const (
+	hashArgon2    = "argon2"
+	hashSHA2Crypt = "sha2crypt"
+	hashPBKDF2    = "pbkdf2"
+	hashScrypt    = "scrypt"
+	hashBcrypt    = "bcrypt"
+)
+
+var (
+	// ErrUserNotFound indicates the user wasn't found in the authentication backend.
+	ErrUserNotFound = errors.New("user not found")
+
+	// ErrUserExists is returned when attempting to create a user that already exists in the authentication backend.
+	ErrUserExists = errors.New("user already exists")
+
+	// ErrUserInvalid is returned when the details supplied to create or update a user are invalid or would produce a
+	// user database that cannot be loaded.
+	ErrUserInvalid = errors.New("user details are invalid")
+
+	// ErrGroupNotFound indicates the group wasn't found in the authentication backend.
+	ErrGroupNotFound = errors.New("group not found")
+
+	// ErrGroupExists is returned when attempting to create a group that already exists in the authentication backend.
+	ErrGroupExists = errors.New("group already exists")
+
+	// ErrWatcherNoContent is returned when the file is empty.
+	ErrWatcherNoContent = errors.New("no file content")
+
+	// ErrOperationFailed is returned when an operation against the user provider fails.
+	ErrOperationFailed = errors.New("operation failed")
+
+	// ErrIncorrectPassword is returned when the password provided is incorrect.
+	ErrIncorrectPassword = errors.New("incorrect password")
+
+	// ErrPasswordWeak is returned when the password provided does not meet the password policy requirements.
+	ErrPasswordWeak = errors.New("your supplied password does not meet the password policy requirements")
+
+	// ErrAuthenticationFailed is returned when authentication of a user fails.
+	ErrAuthenticationFailed = errors.New("authentication failed")
+
+	// ErrPasswordChangeRequired is returned when the password provided is correct but the backend will not
+	// authenticate the user until they have changed it.
+	ErrPasswordChangeRequired = errors.New("password change required")
+
+	// ErrLDAPHealthCheckFailedEntryCount is returned when the RootDSE search performed during the LDAP health check returns an unexpected number of entries.
+	ErrLDAPHealthCheckFailedEntryCount = errors.New("incorrect number entries found when performing RootDSE search")
+
+	// ErrPoolClosed is returned by acquisition attempts made against a pool which is closing or closed.
+	ErrPoolClosed = NewPoolCtxErr(errors.New("error acquiring client: the pool is closed"))
+
+	// ErrPoolClosedInitialize is returned when a pool is initialized after it has been closed, which is unsupported as
+	// the clients it dialed would never be usable.
+	ErrPoolClosedInitialize = NewPoolCtxErr(errors.New("error initializing client pool: the pool is closed"))
+)
+
+var (
+	// ErrUsernameIsRequired is returned when a username is required but was not provided.
+	ErrUsernameIsRequired = errors.New("username is required")
+
+	// ErrUsernameInvalid is returned when a username does not satisfy the username rule.
+	ErrUsernameInvalid = errors.New("username is invalid")
+
+	// ErrPasswordIsRequired is returned when a password is required but was not provided.
+	ErrPasswordIsRequired = errors.New("password is required")
+
+	// ErrDisplayNameInvalid is returned when a display name contains characters which are not printable.
+	ErrDisplayNameInvalid = errors.New("display name is invalid")
+
+	// ErrGroupNameInvalid is returned when a group name does not satisfy the group rule.
+	ErrGroupNameInvalid = errors.New("group name is invalid")
+
+	// ErrEmailInvalid is returned when an email address is not valid.
+	ErrEmailInvalid = errors.New("email address is invalid")
+
+	// ErrEmailMultiple is returned when more than one email address is provided.
+	ErrEmailMultiple = errors.New("only one email address is allowed")
+
+	// ErrGroupLookupFailed is returned when the groups available in the authentication backend could not be retrieved.
+	ErrGroupLookupFailed = errors.New("group lookup failed")
+
+	// ErrUserDataValidationFailed is returned when the authentication backend rejects the details of a new user.
+	ErrUserDataValidationFailed = errors.New("user data validation failed")
+)
 
 const fileAuthenticationMode = 0600
 
-// OWASP recommends to escape some special characters.
-// https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/LDAP_Injection_Prevention_Cheat_Sheet.md
-const specialLDAPRunes = ",#+<>;\"="
+var (
+	encodingUTF16LittleEndian = unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM)
+)
+
+// Attribute value type strings.
+const (
+	ValueTypeString  = "string"
+	ValueTypeInteger = "integer"
+	ValueTypeBoolean = "boolean"
+)
+
+type errReload struct {
+	err      error
+	critical bool
+}
+
+func (e *errReload) Error() string {
+	return e.err.Error()
+}
+
+func (e *errReload) Unwrap() error {
+	return e.err
+}
+
+func (e *errReload) WatcherReloadErrorCritical() bool {
+	return e.critical
+}
+
+// LDAP Boolean Syntax Values.
+//
+// See the linked documents for more information.
+//
+// RFC4517 Section 3.3.3: https://datatracker.ietf.org/doc/html/rfc4517#section-3.3.3
+//
+// Syntax OID Reference: https://oidref.com/1.3.6.1.4.1.1466.115.121.1.7
+const (
+	BooleanValueTrue  = "TRUE"
+	BooleanValueFalse = "FALSE"
+)
+
+// User management attribute names for update masks.
+const (
+	AttributeUsername       = "username"
+	AttributePassword       = "password"
+	AttributeDisplayName    = "display_name"
+	AttributeGivenName      = "given_name"
+	AttributeFamilyName     = "family_name"
+	AttributeMiddleName     = "middle_name"
+	AttributeNickname       = "nickname"
+	AttributeGender         = "gender"
+	AttributeBirthdate      = "birthdate"
+	AttributeWebsite        = "website"
+	AttributeProfile        = "profile"
+	AttributePicture        = "picture"
+	AttributeZoneInfo       = "zoneinfo"
+	AttributeLocale         = "locale"
+	AttributePhoneNumber    = "phone_number"
+	AttributePhoneExtension = "phone_extension"
+	AttributeMail           = "mail"
+	AttributeGroups         = "groups"
+	AttributeAddress        = "address"
+	AttributeExtra          = "extra"
+	AttributeCommonName     = "common_name"
+)
+
+// Address subfield attribute names.
+const (
+	AttributeAddressStreetAddress = "street_address"
+	AttributeAddressLocality      = "locality"
+	AttributeAddressRegion        = "region"
+	AttributeAddressPostalCode    = "postal_code"
+	AttributeAddressCountry       = "country"
+)
+
+// Attribute prefixes for composite attributes.
+const (
+	PrefixAttributeExtra   = "extra."
+	PrefixAttributeAddress = "address."
+)
+
+// AttributeMetadataMap maps user management attribute names to their metadata. It is derived from UserAttributes.
+var AttributeMetadataMap = newAttributeMetadataMap()
+
+// Active Directory reports why a simple bind was refused in the diagnostic message of an Invalid Credentials
+// result, as a hexadecimal code following the literal "data ". These are the two which mean the password itself was
+// accepted and only its age or a reset stands in the way, which a wrong password never produces.
+//
+// Reference: https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/ldap-error-messages
+const (
+	ldapActiveDirectoryErrDataPrefix = "data "
+
+	// ldapActiveDirectoryErrDataPasswordExpired is ERROR_PASSWORD_EXPIRED.
+	ldapActiveDirectoryErrDataPasswordExpired = "532"
+
+	// ldapActiveDirectoryErrDataPasswordMustChange is ERROR_PASSWORD_MUST_CHANGE.
+	ldapActiveDirectoryErrDataPasswordMustChange = "773"
+)

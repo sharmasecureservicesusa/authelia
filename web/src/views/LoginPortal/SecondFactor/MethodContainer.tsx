@@ -1,7 +1,10 @@
-import React, { ReactNode, Fragment } from "react";
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
 
-import { makeStyles, Typography, Link, useTheme } from "@material-ui/core";
-import classnames from "classnames";
+import { Fragment, ReactNode } from "react";
+
+import { useTranslation } from "react-i18next";
 
 import InformationIcon from "@components/InformationIcon";
 import Authenticated from "@views/LoginPortal/Authenticated";
@@ -21,11 +24,13 @@ export interface Props {
     children: ReactNode;
 
     onRegisterClick?: () => void;
+    onSelectClick?: () => void;
 }
 
 const DefaultMethodContainer = function (props: Props) {
-    const style = useStyles();
-    const registerMessage = props.registered ? "Lost your device?" : "Not registered yet?";
+    const { t: translate } = useTranslation();
+
+    const registerMessage = props.registered ? translate("Manage devices") : translate("Register device");
 
     let container: ReactNode;
     let stateClass: string = "";
@@ -35,7 +40,7 @@ const DefaultMethodContainer = function (props: Props) {
             stateClass = "state-already-authenticated";
             break;
         case State.NOT_REGISTERED:
-            container = <NotRegisteredContainer />;
+            container = <NotRegisteredContainer canRegister={props.onRegisterClick !== undefined} />;
             stateClass = "state-not-registered";
             break;
         case State.METHOD:
@@ -46,61 +51,69 @@ const DefaultMethodContainer = function (props: Props) {
 
     return (
         <div id={props.id}>
-            <Typography variant="h6">{props.title}</Typography>
-            <div className={classnames(style.container, stateClass)} id="2fa-container">
-                <div className={style.containerFlex}>{container}</div>
+            <h6 className="text-xl font-medium">{props.title}</h6>
+            <div id={"2fa-container"} className={`${stateClass} h-[200px]`}>
+                <div className="flex h-full w-full flex-wrap content-center items-center justify-center">
+                    {container}
+                </div>
             </div>
+            {props.onSelectClick && props.registered ? (
+                <button
+                    id={"selection-link"}
+                    className="text-base text-primary underline-offset-4 hover:underline"
+                    onClick={props.onSelectClick}
+                >
+                    {translate("Select a Device")}
+                </button>
+            ) : null}
             {props.onRegisterClick ? (
-                <Link component="button" id="register-link" onClick={props.onRegisterClick}>
+                <button
+                    id={"register-link"}
+                    className="text-base text-primary underline-offset-4 hover:underline"
+                    onClick={props.onRegisterClick}
+                >
                     {registerMessage}
-                </Link>
+                </button>
             ) : null}
         </div>
     );
 };
 
-export default DefaultMethodContainer;
+interface NotRegisteredContainerProps {
+    readonly canRegister: boolean;
+}
 
-const useStyles = makeStyles((theme) => ({
-    container: {
-        height: "200px",
-    },
-    containerFlex: {
-        display: "flex",
-        flexWrap: "wrap",
-        height: "100%",
-        width: "100%",
-        alignItems: "center",
-        alignContent: "center",
-        justifyContent: "center",
-    },
-}));
+function NotRegisteredContainer(props: NotRegisteredContainerProps) {
+    const { t: translate } = useTranslation();
+    const infoText = props.canRegister
+        ? translate("Register your first device by clicking on the link below")
+        : translate("Contact your administrator to register a device");
 
-function NotRegisteredContainer() {
-    const theme = useTheme();
     return (
         <Fragment>
-            <div style={{ marginBottom: theme.spacing(2), flex: "0 0 100%" }}>
+            <div className="mb-4 flex basis-full justify-center">
                 <InformationIcon />
             </div>
-            <Typography style={{ color: "#5858ff" }}>
-                Register your first device by clicking on the link below
-            </Typography>
+            <p className="text-[#5858ff]">
+                {translate("The resource you're attempting to access requires two-factor authentication")}
+            </p>
+            <p className="text-[#5858ff]">{infoText}</p>
         </Fragment>
     );
 }
 
 interface MethodContainerProps {
-    explanation: string;
-    children: ReactNode;
+    readonly explanation: string;
+    readonly children: ReactNode;
 }
 
 function MethodContainer(props: MethodContainerProps) {
-    const theme = useTheme();
     return (
         <Fragment>
-            <div style={{ marginBottom: theme.spacing(2) }}>{props.children}</div>
-            <Typography>{props.explanation}</Typography>
+            <div className="mb-4">{props.children}</div>
+            <p>{props.explanation}</p>
         </Fragment>
     );
 }
+
+export default DefaultMethodContainer;

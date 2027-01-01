@@ -1,6 +1,14 @@
+<!--
+SPDX-FileCopyrightText: 2026 Authelia
+
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Contributing
 
-Anybody willing to contribute to the project either with code, documentation, security reviews or whatever, are very welcome to create or review pull requests and take part to discussions in our public chatroom on [Matrix](https://riot.im/app/#/room/#authelia:matrix.org).
+Anybody willing to contribute to the project either with code, documentation, security reviews or whatever, are very
+welcome to create or review pull requests and take part in discussions in any of our public
+[chat rooms](README.md#contact-options).
 
 It's also possible to contribute financially in order to support the community.
 
@@ -8,24 +16,40 @@ Don't hesitate to come help us improve Authelia! See you soon!
 
 ## Bug Reports and Feature Requests
 
-If you've found a **bug** or have a **feature request** then please create an issue in this repository (but search first in case a similar issue already exists).
+If you've found a **bug** or have a **feature request** then please create a
+[bug report](https://www.authelia.com/l/bug) or [feature request](https://www.authelia.com/l/fr) respectively in this
+repository (but search first in case a similar issue already exists).
 
 ## Code
 
 If you would like to fix a bug or implement a feature, please fork the repository and create a Pull Request.
-More information on getting set up locally can be found [here](https://www.authelia.com/docs/contributing/).
+More information on getting set up locally can be found in the
+[Development Contribution](https://www.authelia.com/contributing/development/introduction/) documentation, in addition
+the [Contribution Guidelines](https://www.authelia.com/contributing/guidelines/introduction/) documentation includes
+several contribution guidelines.
 
-Before you start any Pull Request, it's recommended that you create an issue to discuss first if you have any doubts about requirement or implementation.
-That way you can be sure that the maintainer(s) agree on what to change and how, and you can hopefully get a quick merge afterwards.
-Also, let the maintainers know that you plan to work on a particular issue so that no one else starts any duplicate work.
+Before you start any Pull Request, it's recommended that you create an issue to discuss first if you have any doubts
+about requirement or implementation. That way you can be sure that the maintainer(s) agree on what to change and how,
+and you can hopefully get a quick merge afterwards. Also, let the maintainers know that you plan to work on a particular
+issue so that no one else starts any duplicate work.
 
-Pull Requests can only be merged once all status checks are green, which means `authelia-scripts --log-level debug ci` passes, and coverage does not regress.
+Pull Requests can only be merged once all status checks are green, which means `authelia-scripts --log-level debug ci`
+passes, and coverage does not regress.
 
-## Do not force push to your pull request branch
+### Do not force push to your pull request branch
 
-Please do not force push to your PR's branch after you have created your PR, as doing so makes it harder for us to review your work.
-PRs will always be squashed by us when we merge your work.
-Commit as many times as you need in your pull request branch.
+Please do not force push to your PR's branch after you have created your PR especially when a maintainer has either
+performed a review or has indicated they are performing a review, as doing so makes it harder to review your commits
+accurately. PRs will always be squashed by us when we merge your work. Commit as many times as you need in your
+pull request branch.
+
+A few exceptions exist to this rule and are as follows:
+
+- Making adjustments to the commit message i.e. for the following reasons:
+	- To comply with the [Commit Message] guidelines
+- To rebase your changes off of master or another branch
+
+[Commit Message]: https://www.authelia.com/contributing/guidelines/commit-message/
 
 ## Re-requesting a review
 
@@ -35,20 +59,7 @@ Read more about this in the [GitHub docs, Re-requesting a review](https://docs.g
 
 ## Collaboration with maintainers
 
-Sometimes the codebase can be a challenge to navigate, especially for a first-time contributor.
-We don't want you spending an hour trying to work out something that would take us only a minute to explain.
+Sometimes the codebase can be a challenge to navigate, especially for a first-time contributor. We don't want you
+spending an hour trying to work out something that would take us only a minute to explain.
 
-For that reason, we have [Matrix](#matrix) and [Discord](#discord) channels dedicated to helping anyone who's working on Pull Requests for Authelia.
-
-## Contact Options
-
-### Matrix
-
-Join the [Matrix Room](https://riot.im/app/#/room/#authelia:matrix.org) and locate one of the maintainers.
-You can identify them as they are the room administrators. Alternatively you can just ask for one of the
-maintainers.
-
-### Discord
-
-Join the [Discord Server](https://discord.authelia.com) and message the
-[#contributing](https://discord.com/channels/707844280412012608/804943261265297408) chat and contact a maintainer.
+If you'd like some help getting started we have several [contact options](README.md#contact-options) available.

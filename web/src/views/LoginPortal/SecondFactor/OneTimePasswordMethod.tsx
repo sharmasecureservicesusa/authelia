@@ -1,76 +1,138 @@
-import React, { useState, useEffect, useCallback } from "react";
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
 
-import { useRedirectionURL } from "@hooks/RedirectionURL";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+
+import { useTranslation } from "react-i18next";
+
+import RateLimitCountdown from "@components/RateLimitCountdown";
+import { RedirectionURL } from "@constants/SearchParams";
+import { useFlow } from "@hooks/Flow";
+import { useUserCode } from "@hooks/OpenIDConnect";
+import { useQueryParam } from "@hooks/QueryParam";
+import { useRateLimit } from "@hooks/RateLimit";
+import { useUserInfoTOTPConfiguration } from "@hooks/UserInfoTOTPConfiguration";
 import { completeTOTPSignIn } from "@services/OneTimePassword";
+import { RateLimitedError } from "@services/RateLimit";
 import { AuthenticationLevel } from "@services/State";
+import LoadingPage from "@views/LoadingPage/LoadingPage";
 import MethodContainer, { State as MethodContainerState } from "@views/LoginPortal/SecondFactor/MethodContainer";
-import OTPDial from "@views/LoginPortal/SecondFactor/OTPDial";
-
-export enum State {
-    Idle = 1,
-    InProgress = 2,
-    Success = 3,
-    Failure = 4,
-}
+import OTPDial, { State } from "@views/LoginPortal/SecondFactor/OTPDial";
 
 export interface Props {
     id: string;
     authenticationLevel: AuthenticationLevel;
     registered: boolean;
-    totp_period: number;
 
     onRegisterClick: () => void;
-    onSignInError: (err: Error) => void;
-    onSignInSuccess: (redirectURL: string | undefined) => void;
+    onSignInError: (_err: Error) => void;
+    onSignInSuccess: (_redirectURL: string | undefined) => void;
 }
 
 const OneTimePasswordMethod = function (props: Props) {
+    const { t: translate } = useTranslation();
+
+    const redirectionURL = useQueryParam(RedirectionURL);
+    const { flow, id: flowID, subflow } = useFlow();
+    const userCode = useUserCode();
+    const { data: resp, error: err } = useUserInfoTOTPConfiguration(
+        props.registered && props.authenticationLevel === AuthenticationLevel.OneFactor,
+    );
+
     const [passcode, setPasscode] = useState("");
-    const [state, setState] = useState(
+
+    const stateReducer = useCallback((_state: State, action: { type: State }) => action.type, []);
+
+    const [state, dispatch] = useReducer(
+        stateReducer,
         props.authenticationLevel === AuthenticationLevel.TwoFactor ? State.Success : State.Idle,
     );
-    const redirectionURL = useRedirectionURL();
 
-    const { onSignInSuccess, onSignInError } = props;
-    /* eslint-disable react-hooks/exhaustive-deps */
-    const onSignInErrorCallback = useCallback(onSignInError, []);
-    const onSignInSuccessCallback = useCallback(onSignInSuccess, []);
-    /* eslint-enable react-hooks/exhaustive-deps */
+    const { onSignInError, onSignInSuccess } = props;
+    const onSignInErrorCallbackRef = useRef(onSignInError);
+    const onSignInSuccessCallbackRef = useRef(onSignInSuccess);
+    const { secondsRemaining, trigger: triggerRateLimit } = useRateLimit(() => dispatch({ type: State.Idle }));
 
-    const signInFunc = useCallback(async () => {
-        if (props.authenticationLevel === AuthenticationLevel.TwoFactor) {
-            return;
-        }
+    useEffect(() => {
+        onSignInErrorCallbackRef.current = onSignInError;
+    }, [onSignInError]);
 
-        const passcodeStr = `${passcode}`;
+    useEffect(() => {
+        onSignInSuccessCallbackRef.current = onSignInSuccess;
+    }, [onSignInSuccess]);
 
-        if (!passcode || passcodeStr.length !== 6) {
-            return;
-        }
-
-        try {
-            setState(State.InProgress);
-            const res = await completeTOTPSignIn(passcodeStr, redirectionURL);
-            setState(State.Success);
-            onSignInSuccessCallback(res ? res.redirect : undefined);
-        } catch (err) {
+    useEffect(() => {
+        if (err) {
             console.error(err);
-            onSignInErrorCallback(new Error("The one-time password might be wrong"));
-            setState(State.Failure);
+            onSignInErrorCallbackRef.current(new Error(translate("Could not obtain user settings")));
+            dispatch({ type: State.Failure });
         }
-        setPasscode("");
-    }, [passcode, onSignInErrorCallback, onSignInSuccessCallback, redirectionURL, props.authenticationLevel]);
+    }, [onSignInErrorCallbackRef, err, translate]);
 
-    // Set successful state if user is already authenticated.
+    const handleRateLimited = useCallback(
+        (retryAfter: number) => {
+            dispatch({ type: State.RateLimited });
+
+            onSignInErrorCallbackRef.current(new Error(translate("You have made too many requests")));
+
+            triggerRateLimit(retryAfter);
+        },
+        [onSignInErrorCallbackRef, translate, triggerRateLimit],
+    );
+
     useEffect(() => {
         if (props.authenticationLevel >= AuthenticationLevel.TwoFactor) {
-            setState(State.Success);
+            dispatch({ type: State.Success });
         }
-    }, [props.authenticationLevel, setState]);
+    }, [props.authenticationLevel]);
 
     useEffect(() => {
-        signInFunc();
-    }, [signInFunc]);
+        const signInFunc = async () => {
+            if (!props.registered || props.authenticationLevel === AuthenticationLevel.TwoFactor) {
+                return;
+            }
+
+            const passcodeStr = `${passcode}`;
+
+            if (!passcode || passcodeStr.length !== (resp?.digits || 6)) {
+                return;
+            }
+
+            try {
+                dispatch({ type: State.InProgress });
+                const res = await completeTOTPSignIn(passcodeStr, redirectionURL, flowID, flow, subflow, userCode);
+
+                dispatch({ type: State.Success });
+                onSignInSuccessCallbackRef.current(res?.redirect);
+            } catch (err) {
+                if (err instanceof RateLimitedError) {
+                    handleRateLimited(err.retryAfter);
+                } else {
+                    console.error(err);
+                    onSignInErrorCallbackRef.current(new Error(translate("The One-Time Password might be wrong")));
+                    dispatch({ type: State.Failure });
+                }
+            }
+            setPasscode("");
+        };
+
+        signInFunc().catch(console.error);
+    }, [
+        props.registered,
+        props.authenticationLevel,
+        passcode,
+        resp?.digits,
+        redirectionURL,
+        flowID,
+        flow,
+        subflow,
+        userCode,
+        onSignInErrorCallbackRef,
+        translate,
+        onSignInSuccessCallbackRef,
+        handleRateLimited,
+    ]);
 
     let methodState = MethodContainerState.METHOD;
     if (props.authenticationLevel === AuthenticationLevel.TwoFactor) {
@@ -82,13 +144,26 @@ const OneTimePasswordMethod = function (props: Props) {
     return (
         <MethodContainer
             id={props.id}
-            title="One-Time Password"
-            explanation="Enter one-time password"
+            title={translate("One-Time Password")}
+            explanation={translate("Enter One-Time Password")}
             registered={props.registered}
             state={methodState}
             onRegisterClick={props.onRegisterClick}
         >
-            <OTPDial passcode={passcode} onChange={setPasscode} state={state} period={props.totp_period} />
+            <div>
+                {resp !== undefined || err !== null ? (
+                    <OTPDial
+                        passcode={passcode}
+                        period={resp?.period || 30}
+                        digits={resp?.digits || 6}
+                        onChange={setPasscode}
+                        state={state}
+                    />
+                ) : (
+                    <LoadingPage />
+                )}
+                <RateLimitCountdown secondsRemaining={secondsRemaining} />
+            </div>
         </MethodContainer>
     );
 };

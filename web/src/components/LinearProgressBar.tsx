@@ -1,34 +1,23 @@
-import React from "react";
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
 
-import { makeStyles, LinearProgress } from "@material-ui/core";
-import { CSSProperties } from "@material-ui/styles";
+import { cn } from "cn";
+
+import { Progress } from "@components/UI/Progress";
 
 export interface Props {
     value: number;
-    height?: number;
+    height?: number | string;
     className?: string;
-    style?: CSSProperties;
 }
 
 const LinearProgressBar = function (props: Props) {
-    const style = makeStyles((theme) => ({
-        progressRoot: {
-            height: props.height ? props.height : theme.spacing(),
-        },
-        transition: {
-            transition: "transform .2s linear",
-        },
-    }))();
     return (
-        <LinearProgress
-            style={props.style as React.CSSProperties}
-            variant="determinate"
-            classes={{
-                root: style.progressRoot,
-                bar1Determinate: style.transition,
-            }}
+        <Progress
             value={props.value}
-            className={props.className}
+            className={cn("mt-2 transition-transform duration-200 ease-linear", props.className)}
+            style={{ height: props.height ?? 8 }}
         />
     );
 };

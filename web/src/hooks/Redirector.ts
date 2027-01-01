@@ -1,5 +1,11 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
+import { useCallback } from "react";
+
 export function useRedirector() {
-    return (url: string) => {
+    return useCallback((url: string) => {
         window.location.href = url;
-    };
+    }, []);
 }

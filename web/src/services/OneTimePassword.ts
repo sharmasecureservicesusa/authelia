@@ -1,16 +1,48 @@
-import { CompleteTOTPSignInPath } from "@services/Api";
-import { PostWithOptionalResponse } from "@services/Client";
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
+import { CompleteTOTPSignInPath, TOTPRegistrationPath } from "@services/Api";
+import { DeleteWithOptionalResponse, PostWithOptionalResponse } from "@services/Client";
 import { SignInResponse } from "@services/SignIn";
 
-interface CompleteU2FSigninBody {
+interface CompleteTOTPSignInBody {
     token: string;
     targetURL?: string;
+    flowID?: string;
+    flow?: string;
+    subflow?: string;
+    userCode?: string;
 }
 
-export function completeTOTPSignIn(passcode: string, targetURL: string | undefined) {
-    const body: CompleteU2FSigninBody = { token: `${passcode}` };
-    if (targetURL) {
-        body.targetURL = targetURL;
-    }
+export function completeTOTPSignIn(
+    passcode: string,
+    targetURL?: string,
+    flowID?: string,
+    flow?: string,
+    subflow?: string,
+    userCode?: string,
+) {
+    const body: CompleteTOTPSignInBody = {
+        flow,
+        flowID,
+        subflow,
+        targetURL,
+        token: `${passcode}`,
+        userCode,
+    };
+
     return PostWithOptionalResponse<SignInResponse>(CompleteTOTPSignInPath, body);
+}
+
+export function completeTOTPRegister(passcode: string) {
+    const body: CompleteTOTPSignInBody = {
+        token: `${passcode}`,
+    };
+
+    return PostWithOptionalResponse(TOTPRegistrationPath, body);
+}
+
+export function stopTOTPRegister() {
+    return DeleteWithOptionalResponse(TOTPRegistrationPath);
 }

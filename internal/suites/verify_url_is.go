@@ -1,23 +1,24 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
-	"context"
+	"regexp"
 	"testing"
 
+	"github.com/go-rod/rod"
 	"github.com/stretchr/testify/require"
-	"github.com/tebeka/selenium"
 )
 
-func (wds *WebDriverSession) verifyURLIs(ctx context.Context, t *testing.T, url string) {
-	err := wds.Wait(ctx, func(driver selenium.WebDriver) (bool, error) {
-		currentURL, err := driver.CurrentURL()
+func (rs *RodSession) verifyURLIs(t *testing.T, page *rod.Page, url string) {
+	currentURL := page.MustInfo().URL
+	require.Equal(t, url, currentURL, "they should be equal")
+}
 
-		if err != nil {
-			return false, err
-		}
+func (rs *RodSession) verifyURLIsRegexp(t *testing.T, page *rod.Page, rx *regexp.Regexp) {
+	currentURL := page.MustInfo().URL
 
-		return currentURL == url, nil
-	})
-
-	require.NoError(t, err)
+	require.Regexp(t, rx, currentURL, "url should match the expression")
 }

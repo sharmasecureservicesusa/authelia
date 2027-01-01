@@ -1,13 +1,16 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
-	"context"
 	"testing"
+
+	"github.com/go-rod/rod"
 )
 
-func (wds *WebDriverSession) doRegisterThenLogout(ctx context.Context, t *testing.T, username, password string) string {
-	secret := wds.doLoginAndRegisterTOTP(ctx, t, username, password, false)
-	wds.doLogout(ctx, t)
-
-	return secret
+func (rs *RodSession) doLoginAndRegisterTOTPThenLogout(t *testing.T, page *rod.Page, username, password string) {
+	rs.doLoginAndRegisterTOTP(t, page, username, password, false)
+	rs.doLogout(t, page)
 }

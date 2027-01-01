@@ -1,39 +1,23 @@
-import React, { ReactNode } from "react";
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
 
-import { makeStyles } from "@material-ui/core";
-import classnames from "classnames";
+import { ReactNode } from "react";
 
 interface IconWithContextProps {
     icon: ReactNode;
-    context: ReactNode;
+    children: ReactNode;
 
     className?: string;
 }
 
 const IconWithContext = function (props: IconWithContextProps) {
-    const iconSize = 64;
-    const style = makeStyles((theme) => ({
-        root: {},
-        iconContainer: {
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-        },
-        icon: {
-            width: iconSize,
-            height: iconSize,
-        },
-        context: {
-            display: "block",
-        },
-    }))();
-
     return (
-        <div className={classnames(props.className, style.root)}>
-            <div className={style.iconContainer}>
-                <div className={style.icon}>{props.icon}</div>
+        <div className={props.className}>
+            <div className="flex flex-col items-center">
+                <div className="flex size-17.5 items-center justify-center">{props.icon}</div>
             </div>
-            <div className={style.context}>{props.context}</div>
+            <div className="block">{props.children}</div>
         </div>
     );
 };

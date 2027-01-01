@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
@@ -6,26 +10,32 @@ import (
 	"github.com/stretchr/testify/suite"
 )
 
-type MariadbSuite struct {
-	*SeleniumSuite
+type MariaDBSuite struct {
+	*RodSuite
 }
 
-func NewMariadbSuite() *MariadbSuite {
-	return &MariadbSuite{SeleniumSuite: new(SeleniumSuite)}
+func NewMariaDBSuite() *MariaDBSuite {
+	return &MariaDBSuite{
+		RodSuite: NewRodSuite(mariadbSuiteName),
+	}
 }
 
-func (s *MariadbSuite) TestOneFactorScenario() {
-	suite.Run(s.T(), NewOneFactorScenario())
+func (s *MariaDBSuite) Test1FAScenario() {
+	suite.Run(s.T(), New1FAScenario())
 }
 
-func (s *MariadbSuite) TestTwoFactorScenario() {
-	suite.Run(s.T(), NewTwoFactorScenario())
+func (s *MariaDBSuite) Test2FATOTPScenario() {
+	suite.Run(s.T(), New2FATOTPScenario())
 }
 
-func TestMariadbSuite(t *testing.T) {
+func (s *MariaDBSuite) TestOIDCRefreshTokenGracePeriodScenario() {
+	suite.Run(s.T(), NewOIDCRefreshTokenGracePeriodScenario())
+}
+
+func TestMariaDBSuite(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping suite test in short mode")
 	}
 
-	suite.Run(t, NewMariadbSuite())
+	suite.Run(t, NewMariaDBSuite())
 }

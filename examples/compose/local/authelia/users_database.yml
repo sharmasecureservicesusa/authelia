@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Authelia
+#
+# SPDX-License-Identifier: Apache-2.0
+
 ---
 ###############################################################
 #                         Users Database                      #
@@ -8,10 +12,11 @@
 # List of users
 users:
   <USERNAME>:
-    displayname: "<DISPLAYNAME>"
-    password: "<PASSWORD>"
-    email: <USERNAME>@example.com
+    disabled: false
+    displayname: '<DISPLAYNAME>'
+    password: '<PASSWORD>'
+    email: '<USERNAME>@example.com'
     groups:
-      - admins
-      - dev
+      - 'admins'
+      - 'dev'
 ...

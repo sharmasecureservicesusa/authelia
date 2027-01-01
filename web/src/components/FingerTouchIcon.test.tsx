@@ -1,9 +1,19 @@
-import React from "react";
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
 
-import { mount } from "enzyme";
+import { render } from "@testing-library/react";
 
 import FingerTouchIcon from "@components/FingerTouchIcon";
 
 it("renders without crashing", () => {
-    mount(<FingerTouchIcon size={32} />);
+    render(<FingerTouchIcon size={32} />);
+});
+
+it("renders with animation", () => {
+    render(<FingerTouchIcon size={32} animated />);
+});
+
+it("renders with strong animation", () => {
+    render(<FingerTouchIcon size={32} animated strong />);
 });

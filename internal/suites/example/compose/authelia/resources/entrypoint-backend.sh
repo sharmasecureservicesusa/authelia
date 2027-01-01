@@ -1,18 +1,20 @@
 #!/bin/sh
 
+# SPDX-FileCopyrightText: 2026 Authelia
+#
+# SPDX-License-Identifier: Apache-2.0
+
 set -x
 
-# We move out of the workspace to not include the modules as dependencies of the project.
-cd /
+cd /resources || exit
+
+echo "Installing pinned CLI tools from go.mod"
+go run .
+
+cd /app || exit
+
+/resources/swagger-ui.sh
 
 echo "Use hot reloaded version of Authelia backend"
-go get github.com/cespare/reflex
-go get github.com/go-delve/delve/cmd/dlv
-
-cd /app
-
-# Sleep 10 seconds to wait the end of npm install updating web directory
-# and making reflex reload multiple times.
-sleep 10
-
-reflex -c /resources/reflex.conf
+export AUTHELIA_SERVER_DISABLE_HEALTHCHECK=true CGO_ENABLED=1
+exec air -c /resources/air.toml

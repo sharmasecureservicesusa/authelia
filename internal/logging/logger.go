@@ -1,56 +1,120 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package logging
 
 import (
+	"fmt"
 	"io"
 	"os"
 
-	logrus_stack "github.com/Gurpartap/logrus-stack"
 	"github.com/sirupsen/logrus"
+
+	"github.com/authelia/authelia/v4/internal/configuration/schema"
 )
 
-// Logger return the standard logrus logger.
+// Logger returns the standard logrus logger.
 func Logger() *logrus.Logger {
 	return logrus.StandardLogger()
 }
 
-// SetLevel set the level of the logger.
-func SetLevel(level logrus.Level) {
-	logrus.SetLevel(level)
+// InitializeLogger configures the default logger similar to ConfigureLogger but also configures the stack levels hook.
+func InitializeLogger(config schema.Log, log bool) (err error) {
+	initializeStackTracer(config)
+
+	return ConfigureLogger(config, log)
 }
 
-// InitializeLogger initialize logger.
-func InitializeLogger(format, filename string, stdout bool) error {
-	callerLevels := []logrus.Level{}
-	stackLevels := []logrus.Level{logrus.PanicLevel, logrus.FatalLevel, logrus.ErrorLevel}
-	logrus.AddHook(logrus_stack.NewHook(callerLevels, stackLevels))
+func initializeStackTracer(config schema.Log) {
+	var (
+		callerLevels, stackLevels []logrus.Level
+	)
 
-	if format == logFormatJSON {
-		logrus.SetFormatter(&logrus.JSONFormatter{})
-	} else {
-		logrus.SetFormatter(&logrus.TextFormatter{})
+	switch LogLevel(config.Level).Level() {
+	case logrus.DebugLevel:
+		stackLevels = []logrus.Level{logrus.PanicLevel, logrus.FatalLevel, logrus.ErrorLevel}
+	case logrus.TraceLevel:
+		stackLevels = []logrus.Level{logrus.PanicLevel, logrus.FatalLevel, logrus.ErrorLevel}
+		callerLevels = logrus.AllLevels
+	default:
+		stackLevels = []logrus.Level{logrus.PanicLevel, logrus.FatalLevel}
 	}
 
-	if filename != "" {
-		f, err := os.OpenFile(filename, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0600)
+	// Ensure the stack trace hook is only initialized once.
+	stacktrace.Do(func() {
+		logrus.AddHook(stackHook{CallerLevels: callerLevels, StackLevels: stackLevels})
+	})
+}
 
-		if err != nil {
+// ConfigureLogger configures the default loggers level, formatting, and the output destinations.
+func ConfigureLogger(config schema.Log, log bool) (err error) {
+	setLevelStr(config.Level, log)
+
+	switch config.Format {
+	case FormatJSON:
+		logrus.SetFormatter(&logrus.JSONFormatter{DisableTimestamp: config.DisableTimestamp})
+	default:
+		logrus.SetFormatter(&logrus.TextFormatter{DisableTimestamp: config.DisableTimestamp})
+	}
+
+	var writers []io.Writer
+
+	if logFile != nil {
+		if err = logFile.Close(); err != nil {
 			return err
 		}
 
-		if format != logFormatJSON {
+		logFile = nil
+	}
+
+	switch {
+	case config.FilePath != "":
+		writers = []io.Writer{}
+
+		if config.KeepStdout {
+			writers = append(writers, os.Stdout)
+		}
+
+		file := NewFile(config.FilePath)
+
+		if err = file.Open(); err != nil {
+			return err
+		}
+
+		logFile = file
+
+		if config.Format != FormatJSON {
 			logrus.SetFormatter(&logrus.TextFormatter{
-				DisableColors: true,
-				FullTimestamp: true,
+				DisableColors:    true,
+				FullTimestamp:    true,
+				DisableTimestamp: config.DisableTimestamp,
 			})
 		}
 
-		if stdout {
-			logLocations := io.MultiWriter(os.Stdout, f)
-			logrus.SetOutput(logLocations)
-		} else {
-			logrus.SetOutput(f)
-		}
+		writers = append(writers, logFile)
+	default:
+		writers = []io.Writer{os.Stdout}
 	}
 
+	logrus.SetOutput(io.MultiWriter(writers...))
+
 	return nil
+}
+
+// Reopen handles safely reopening the log file.
+func Reopen() (err error) {
+	if logFile == nil {
+		return fmt.Errorf("error reopening log file: file is not configured or open")
+	}
+
+	return logFile.Reopen()
+}
+
+func setLevelStr(level string, log bool) {
+	logrus.SetLevel(LogLevel(level).Level())
+
+	if log {
+		logrus.Infof("Log severity set to %s", level)
+	}
 }

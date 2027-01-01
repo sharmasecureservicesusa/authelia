@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
@@ -11,57 +15,69 @@ import (
 )
 
 type DefaultRedirectionURLScenario struct {
-	*SeleniumSuite
-
-	secret string
+	*RodSuite
 }
 
 func NewDefaultRedirectionURLScenario() *DefaultRedirectionURLScenario {
 	return &DefaultRedirectionURLScenario{
-		SeleniumSuite: new(SeleniumSuite),
+		RodSuite: NewRodSuite(""),
 	}
 }
 
-func (drus *DefaultRedirectionURLScenario) SetupSuite() {
-	wds, err := StartWebDriver()
-
+func (s *DefaultRedirectionURLScenario) SetupSuite() {
+	browser, err := NewRodSession(RodSessionWithCredentials(s))
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	drus.WebDriverSession = wds
+	s.RodSession = browser
 
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+
+		s.collectCoverage(s.Page)
+		s.MustClose()
+	}()
+
+	s.Page = s.doCreateTab(s.T(), HomeBaseURL)
+	s.doLoginAndRegisterTOTP(s.T(), s.Context(ctx), "john", "password", false)
+}
+
+func (s *DefaultRedirectionURLScenario) TearDownSuite() {
+	err := s.Stop()
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+func (s *DefaultRedirectionURLScenario) SetupTest() {
+	s.doSetupTest(HomeBaseURL)
+}
+
+func (s *DefaultRedirectionURLScenario) TearDownTest() {
+	s.collectCoverage(s.Page)
+	s.MustClose()
+}
+
+func (s *DefaultRedirectionURLScenario) TestUserIsRedirectedToDefaultURL() {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
 
 	targetURL := fmt.Sprintf("%s/secret.html", AdminBaseURL)
-	drus.secret = drus.doRegisterAndLogin2FA(ctx, drus.T(), "john", "password", false, targetURL)
-	drus.verifySecretAuthorized(ctx, drus.T())
-}
 
-func (drus *DefaultRedirectionURLScenario) TearDownSuite() {
-	err := drus.WebDriverSession.Stop()
+	s.doLoginSecondFactorTOTP(s.T(), s.Context(ctx), "john", "password", false, targetURL)
+	s.verifySecretAuthorized(s.T(), s.Context(ctx))
+	s.doLogout(s.T(), s.Context(ctx))
 
-	if err != nil {
-		log.Fatal(err)
-	}
-}
-
-func (drus *DefaultRedirectionURLScenario) SetupTest() {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	drus.doLogout(ctx, drus.T())
-	drus.doVisit(drus.T(), HomeBaseURL)
-	drus.verifyIsHome(ctx, drus.T())
-}
-
-func (drus *DefaultRedirectionURLScenario) TestUserIsRedirectedToDefaultURL() {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	drus.doLoginTwoFactor(ctx, drus.T(), "john", "password", false, drus.secret, "")
-	drus.verifyURLIs(ctx, drus.T(), HomeBaseURL+"/")
+	s.doLoginSecondFactorTOTP(s.T(), s.Context(ctx), "john", "password", false, "")
+	s.verifyIsHome(s.T(), s.Page)
 }
 
 func TestShouldRunDefaultRedirectionURLScenario(t *testing.T) {

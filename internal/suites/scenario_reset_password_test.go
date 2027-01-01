@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
@@ -10,90 +14,116 @@ import (
 )
 
 type ResetPasswordScenario struct {
-	*SeleniumSuite
+	*RodSuite
 }
 
 func NewResetPasswordScenario() *ResetPasswordScenario {
-	return &ResetPasswordScenario{SeleniumSuite: new(SeleniumSuite)}
+	return &ResetPasswordScenario{RodSuite: NewRodSuite("")}
 }
 
 func (s *ResetPasswordScenario) SetupSuite() {
-	wds, err := StartWebDriver()
-
+	browser, err := NewRodSession(RodSessionWithCredentials(s))
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	s.WebDriverSession = wds
+	s.RodSession = browser
 }
 
 func (s *ResetPasswordScenario) TearDownSuite() {
-	err := s.WebDriverSession.Stop()
-
+	err := s.Stop()
 	if err != nil {
 		log.Fatal(err)
 	}
 }
 
 func (s *ResetPasswordScenario) SetupTest() {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	s.doSetupTest(HomeBaseURL)
+}
 
-	s.doLogout(ctx, s.T())
-	s.doVisit(s.T(), HomeBaseURL)
-	s.verifyIsHome(ctx, s.T())
+func (s *ResetPasswordScenario) TearDownTest() {
+	s.collectCoverage(s.Page)
+	s.MustClose()
 }
 
 func (s *ResetPasswordScenario) TestShouldResetPassword() {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 
-	s.doVisit(s.T(), GetLoginBaseURL())
-	s.verifyIsFirstFactorPage(ctx, s.T())
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
 
-	// Reset the password to abc
-	s.doResetPassword(ctx, s.T(), "john", "abc", "abc", false)
+	s.doVisit(s.T(), s.Context(ctx), GetLoginBaseURL(BaseDomain))
+	s.verifyIsFirstFactorPage(s.T(), s.Context(ctx))
 
-	// Try to login with the old password
-	s.doLoginOneFactor(ctx, s.T(), "john", "password", false, "")
-	s.verifyNotificationDisplayed(ctx, s.T(), "Incorrect username or password.")
+	s.doResetPassword(s.T(), s.Context(ctx), "john", "abc", "abc", false)
 
-	// Try to login with the new password
-	s.doLoginOneFactor(ctx, s.T(), "john", "abc", false, "")
+	s.doLoginOneFactor(s.T(), s.Context(ctx), "john", "password", false, BaseDomain, "")
+	s.verifyNotificationDisplayed(s.T(), s.Context(ctx), "Incorrect username or password")
 
-	// Logout
-	s.doLogout(ctx, s.T())
+	s.doLoginOneFactor(s.T(), s.Context(ctx), "john", "abc", false, BaseDomain, "")
 
-	// Reset the original password
-	s.doResetPassword(ctx, s.T(), "john", "password", "password", false)
+	// The sign in response, and the session cookie it sets, is held back by the timing attack delay. Logging out before
+	// it arrives destroys the session the browser had before signing in, and the cookie then signs it back in.
+	s.verifyIsSecondFactorPage(s.T(), s.Context(ctx))
+
+	s.doLogout(s.T(), s.Context(ctx))
+
+	s.doResetPassword(s.T(), s.Context(ctx), "john", "password", "password", false)
 }
 
 func (s *ResetPasswordScenario) TestShouldMakeAttackerThinkPasswordResetIsInitiated() {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
 
-	s.doVisit(s.T(), GetLoginBaseURL())
-	s.verifyIsFirstFactorPage(ctx, s.T())
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
 
-	// Try to initiate a password reset of an nonexistent user.
-	s.doInitiatePasswordReset(ctx, s.T(), "i_dont_exist")
+	s.doVisit(s.T(), s.Context(ctx), GetLoginBaseURL(BaseDomain))
+	s.verifyIsFirstFactorPage(s.T(), s.Context(ctx))
 
-	// Check that the notification make the attacker thinks the process is initiated
-	s.verifyMailNotificationDisplayed(ctx, s.T())
+	s.doInitiatePasswordReset(s.T(), s.Context(ctx), "i_dont_exist")
+
+	// Check that the notification make the attacker thinks the process is initiated.
+	s.verifyMailNotificationDisplayed(s.T(), s.Context(ctx))
 }
 
-func (s *ResetPasswordScenario) TestShouldLetUserNoticeThereIsAPasswordMismatch() {
+func (s *ResetPasswordScenario) TestShouldNotifyUserOnBlankUsername() {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
 
-	s.doVisit(s.T(), GetLoginBaseURL())
-	s.verifyIsFirstFactorPage(ctx, s.T())
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
 
-	s.doInitiatePasswordReset(ctx, s.T(), "john")
-	s.verifyMailNotificationDisplayed(ctx, s.T())
+	s.doVisit(s.T(), s.Context(ctx), GetLoginBaseURL(BaseDomain))
+	s.verifyIsFirstFactorPage(s.T(), s.Context(ctx))
 
-	s.doCompletePasswordReset(ctx, s.T(), "password", "another_password")
-	s.verifyNotificationDisplayed(ctx, s.T(), "Passwords do not match.")
+	s.doInitiatePasswordReset(s.T(), s.Context(ctx), "")
+
+	s.verifyNotificationDisplayed(s.T(), s.Context(ctx), "Username is required")
+
+	s.VerifyPageElementAttributeValueBoolean(s.T(), s.Context(ctx), "username-textfield", "aria-invalid", true, true)
+}
+
+func (s *ResetPasswordScenario) TestShouldNotifyUserThereIsAPasswordMismatch() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
+
+	s.doVisit(s.T(), s.Context(ctx), GetLoginBaseURL(BaseDomain))
+	s.verifyIsFirstFactorPage(s.T(), s.Context(ctx))
+
+	s.doInitiatePasswordReset(s.T(), s.Context(ctx), "john")
+	s.verifyMailNotificationDisplayed(s.T(), s.Context(ctx))
+
+	s.doCompletePasswordReset(s.T(), s.Context(ctx), "password", "another_password")
+	s.verifyNotificationDisplayed(s.T(), s.Context(ctx), "Passwords do not match")
 }
 
 func TestRunResetPasswordScenario(t *testing.T) {

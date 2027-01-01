@@ -1,26 +1,22 @@
-import React from "react";
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
 
-import { Typography, makeStyles } from "@material-ui/core";
+import { useTranslation } from "react-i18next";
 
 import SuccessIcon from "@components/SuccessIcon";
 
 const Authenticated = function () {
-    const classes = useStyles();
+    const { t: translate } = useTranslation();
+
     return (
-        <div id="authenticated-stage">
-            <div className={classes.iconContainer}>
+        <div id="authenticated-stage" className="flex flex-col items-center">
+            <div className="mb-4">
                 <SuccessIcon />
             </div>
-            <Typography>Authenticated</Typography>
+            <p>{translate("Authenticated")}</p>
         </div>
     );
 };
 
 export default Authenticated;
-
-const useStyles = makeStyles((theme) => ({
-    iconContainer: {
-        marginBottom: theme.spacing(2),
-        flex: "0 0 100%",
-    },
-}));

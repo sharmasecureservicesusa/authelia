@@ -1,80 +1,299 @@
-import React, { useEffect, useCallback, useState, ReactNode } from "react";
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
 
-import { Button, makeStyles } from "@material-ui/core";
+import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
+
+import axios from "axios";
+import { useTranslation } from "react-i18next";
 
 import FailureIcon from "@components/FailureIcon";
 import PushNotificationIcon from "@components/PushNotificationIcon";
+import RateLimitCountdown from "@components/RateLimitCountdown";
 import SuccessIcon from "@components/SuccessIcon";
-import { useIsMountedRef } from "@hooks/Mounted";
-import { useRedirectionURL } from "@hooks/RedirectionURL";
-import { completePushNotificationSignIn } from "@services/PushNotification";
+import { Button } from "@components/UI/Button";
+import { RedirectionURL } from "@constants/SearchParams";
+import { useAbortSignal } from "@hooks/Abort";
+import { useFlow } from "@hooks/Flow";
+import { useUserCode } from "@hooks/OpenIDConnect";
+import { useQueryParam } from "@hooks/QueryParam";
+import { useRateLimit } from "@hooks/RateLimit";
+import {
+    DuoDevicePostRequest,
+    completeDuoDeviceSelectionProcess,
+    completePushNotificationSignIn,
+    getPreferredDuoDevice,
+    initiateDuoDeviceSelectionProcess,
+} from "@services/PushNotification";
+import { RateLimitedError } from "@services/RateLimit";
 import { AuthenticationLevel } from "@services/State";
+import DeviceSelectionContainer, {
+    SelectableDevice,
+    SelectedDevice,
+} from "@views/LoginPortal/SecondFactor/DeviceSelectionContainer";
 import MethodContainer, { State as MethodContainerState } from "@views/LoginPortal/SecondFactor/MethodContainer";
 
 export enum State {
     SignInInProgress = 1,
     Success = 2,
     Failure = 3,
+    Selection = 4,
+    Enroll = 5,
+    RateLimited = 6,
 }
 
 export interface Props {
     id: string;
     authenticationLevel: AuthenticationLevel;
+    duoSelfEnrollment: boolean;
+    registered: boolean;
 
-    onSignInError: (err: Error) => void;
-    onSignInSuccess: (redirectURL: string | undefined) => void;
+    onSignInError: (_err: Error) => void;
+    onSelectionClick: () => void;
+    onSignInSuccess: (_redirectURL: string | undefined) => void;
 }
 
 const PushNotificationMethod = function (props: Props) {
-    const style = useStyles();
-    const [state, setState] = useState(State.SignInInProgress);
-    const redirectionURL = useRedirectionURL();
-    const mounted = useIsMountedRef();
+    const { t: translate } = useTranslation();
 
-    const { onSignInSuccess, onSignInError } = props;
-    /* eslint-disable react-hooks/exhaustive-deps */
-    const onSignInErrorCallback = useCallback(onSignInError, []);
-    const onSignInSuccessCallback = useCallback(onSignInSuccess, []);
-    /* eslint-enable react-hooks/exhaustive-deps */
+    const { flow, id: flowID, subflow } = useFlow();
+    const userCode = useUserCode();
 
-    const signInFunc = useCallback(async () => {
+    const [state, setState] = useState(
+        props.authenticationLevel >= AuthenticationLevel.TwoFactor ? State.Success : State.SignInInProgress,
+    );
+    const redirectionURL = useQueryParam(RedirectionURL);
+    const getSignal = useAbortSignal();
+    const [enrollUrl, setEnrollUrl] = useState("");
+    const [devices, setDevices] = useState([] as SelectableDevice[]);
+    const [preferredDevice, setPreferredDevice] = useState<{ device?: string; method?: string }>({});
+
+    const { onSignInError, onSignInSuccess } = props;
+    const stateRef = useRef<null | State>(null);
+
+    const { secondsRemaining, trigger: triggerRateLimit } = useRateLimit(() => setState(State.Failure));
+    const timeoutSuccessRef = useRef<null | ReturnType<typeof setTimeout>>(null);
+    const mountedRef = useRef(false);
+    const startedRef = useRef(false);
+
+    useEffect(() => {
+        mountedRef.current = true;
+
+        return () => {
+            mountedRef.current = false;
+
+            if (timeoutSuccessRef.current !== null) {
+                clearTimeout(timeoutSuccessRef.current);
+                timeoutSuccessRef.current = null;
+            }
+        };
+    }, []);
+
+    useEffect(() => {
+        if (props.authenticationLevel < AuthenticationLevel.TwoFactor) {
+            getPreferredDuoDevice(getSignal())
+                .then((res) => {
+                    if (res.preferred_device && res.preferred_method) {
+                        setPreferredDevice({ device: res.preferred_device, method: res.preferred_method });
+                    }
+                })
+                .catch((err) => {
+                    if (axios.isCancel(err)) return;
+                    console.debug("No preferred Duo device found or error fetching:", err);
+                });
+        }
+    }, [props.authenticationLevel, getSignal]);
+
+    const processDevices = useCallback((devices: any[]) => {
+        return devices.map((d: { device: any; display_name: any; capabilities: any }) => ({
+            id: d.device,
+            methods: d.capabilities,
+            name: d.display_name,
+        }));
+    }, []);
+
+    const handleSuccess = useCallback(
+        (redirect: string | undefined) => {
+            setState(State.Success);
+            timeoutSuccessRef.current = setTimeout(() => {
+                onSignInSuccess(redirect);
+                timeoutSuccessRef.current = null;
+            }, 1500);
+        },
+        [onSignInSuccess],
+    );
+
+    const handleRateLimited = useCallback(
+        (retryAfter: number) => {
+            setState(State.RateLimited);
+
+            onSignInError(new Error(translate("You have made too many requests")));
+
+            triggerRateLimit(retryAfter);
+        },
+        [onSignInError, translate, triggerRateLimit],
+    );
+
+    const handleFetchDuoDevices = useCallback(async () => {
+        try {
+            const res = await initiateDuoDeviceSelectionProcess(getSignal());
+            if (res.preferred_device && res.preferred_method) {
+                setPreferredDevice({ device: res.preferred_device, method: res.preferred_method });
+            }
+            switch (res.result) {
+                case "auth": {
+                    setDevices(processDevices(res.devices));
+                    stateRef.current = state;
+                    setState(State.Selection);
+                    break;
+                }
+                case "allow":
+                    onSignInError(new Error(translate("Device selection was bypassed by Duo policy")));
+                    setState(State.Success);
+                    break;
+                case "deny":
+                    onSignInError(new Error(translate("Device selection was denied by Duo policy")));
+                    setState(State.Failure);
+                    break;
+                case "enroll":
+                    onSignInError(new Error(translate("No compatible device found")));
+                    if (res.enroll_url && props.duoSelfEnrollment) setEnrollUrl(res.enroll_url);
+                    setState(State.Enroll);
+                    break;
+            }
+        } catch (err) {
+            if (axios.isCancel(err)) return;
+            console.error(err);
+            onSignInError(new Error(translate("There was an issue fetching Duo device(s)")));
+        }
+    }, [getSignal, onSignInError, translate, props.duoSelfEnrollment, processDevices, state]);
+
+    const handleSignIn = useCallback(async () => {
         if (props.authenticationLevel === AuthenticationLevel.TwoFactor) {
             return;
         }
 
         try {
             setState(State.SignInInProgress);
-            const res = await completePushNotificationSignIn(redirectionURL);
-            // If the request was initiated and the user changed 2FA method in the meantime,
-            // the process is interrupted to avoid updating state of unmounted component.
-            if (!mounted.current) return;
-
-            setState(State.Success);
-            setTimeout(() => {
-                if (!mounted.current) return;
-                onSignInSuccessCallback(res ? res.redirect : undefined);
-            }, 1500);
+            const res = await completePushNotificationSignIn(redirectionURL, flowID, flow, subflow, userCode);
+            if (!mountedRef.current) return;
+            if (!res) {
+                handleSuccess(undefined);
+                return;
+            }
+            switch (res.result) {
+                case "auth":
+                    setDevices(processDevices(res.devices));
+                    setState(State.Selection);
+                    break;
+                case "enroll":
+                    onSignInError(new Error(translate("No compatible device found")));
+                    if (res.enroll_url && props.duoSelfEnrollment) setEnrollUrl(res.enroll_url);
+                    setState(State.Enroll);
+                    break;
+                case "deny":
+                    onSignInError(new Error(translate("Device selection was denied by Duo policy")));
+                    setState(State.Failure);
+                    break;
+                default:
+                    handleSuccess(res.redirect);
+            }
         } catch (err) {
-            // If the request was initiated and the user changed 2FA method in the meantime,
-            // the process is interrupted to avoid updating state of unmounted component.
-            if (!mounted.current) return;
-
+            if (!mountedRef.current || axios.isCancel(err)) return;
+            if (err instanceof RateLimitedError) {
+                handleRateLimited(err.retryAfter);
+                return;
+            }
             console.error(err);
-            onSignInErrorCallback(new Error("There was an issue completing sign in process"));
+            onSignInError(new Error(translate("There was an issue completing sign in process")));
             setState(State.Failure);
         }
-    }, [onSignInErrorCallback, onSignInSuccessCallback, setState, redirectionURL, mounted, props.authenticationLevel]);
+    }, [
+        props.authenticationLevel,
+        props.duoSelfEnrollment,
+        redirectionURL,
+        flowID,
+        flow,
+        subflow,
+        userCode,
+        onSignInError,
+        translate,
+        handleRateLimited,
+        processDevices,
+        handleSuccess,
+    ]);
+
+    const updateDuoDevice = useCallback(
+        async function (device: DuoDevicePostRequest) {
+            try {
+                await completeDuoDeviceSelectionProcess(device, getSignal());
+                if (!props.registered) {
+                    props.onSelectionClick();
+                }
+            } catch (err) {
+                if (axios.isCancel(err)) return;
+                console.error(err);
+                onSignInError(new Error(translate("There was an issue updating preferred Duo device")));
+            }
+        },
+        [getSignal, onSignInError, props, translate],
+    );
+
+    const handleDuoDeviceSelected = useCallback(
+        (device: SelectedDevice) => {
+            const selected = { device: device.id, method: device.method };
+            const isDifferent =
+                selected.device !== preferredDevice?.device || selected.method !== preferredDevice?.method;
+
+            setPreferredDevice(selected);
+
+            if (isDifferent) {
+                updateDuoDevice(selected)
+                    .then(() => {
+                        if (props.authenticationLevel >= AuthenticationLevel.TwoFactor) {
+                            setState(State.Success);
+                        } else {
+                            handleSignIn();
+                        }
+                    })
+                    .catch(() => {
+                        setState(State.Failure);
+                    });
+            } else if (props.authenticationLevel >= AuthenticationLevel.TwoFactor) {
+                setState(State.Success);
+            } else {
+                setState(State.SignInInProgress);
+            }
+        },
+        [updateDuoDevice, preferredDevice, handleSignIn, setPreferredDevice, props.authenticationLevel],
+    );
+
+    const handleSignInRef = useRef(handleSignIn);
 
     useEffect(() => {
-        signInFunc();
-    }, [signInFunc]);
+        handleSignInRef.current = handleSignIn;
+    }, [handleSignIn]);
 
-    // Set successful state if user is already authenticated.
+    const shouldSignIn = props.authenticationLevel < AuthenticationLevel.TwoFactor;
+
     useEffect(() => {
-        if (props.authenticationLevel >= AuthenticationLevel.TwoFactor) {
-            setState(State.Success);
+        if (!shouldSignIn || startedRef.current) {
+            return;
         }
-    }, [props.authenticationLevel, setState]);
+
+        startedRef.current = true;
+
+        handleSignInRef.current();
+    }, [shouldSignIn]);
+
+    if (state === State.Selection)
+        return (
+            <DeviceSelectionContainer
+                devices={devices}
+                onBack={() => setState(stateRef.current || State.SignInInProgress)}
+                onSelect={handleDuoDeviceSelected}
+            />
+        );
 
     let icon: ReactNode;
     switch (state) {
@@ -91,20 +310,25 @@ const PushNotificationMethod = function (props: Props) {
     let methodState = MethodContainerState.METHOD;
     if (props.authenticationLevel === AuthenticationLevel.TwoFactor) {
         methodState = MethodContainerState.ALREADY_AUTHENTICATED;
+    } else if (state === State.Enroll) {
+        methodState = MethodContainerState.NOT_REGISTERED;
     }
 
     return (
         <MethodContainer
             id={props.id}
-            title="Push Notification"
-            explanation="A notification has been sent to your smartphone"
-            registered={true}
+            title={translate("Push Notification")}
+            explanation={translate("A notification has been sent to your smartphone")}
+            registered={props.registered}
             state={methodState}
+            onSelectClick={handleFetchDuoDevices}
+            onRegisterClick={enrollUrl ? () => window.open(enrollUrl, "_blank", "noopener,noreferrer") : undefined}
         >
-            <div className={style.icon}>{icon}</div>
-            <div className={state !== State.Failure ? "hidden" : ""}>
-                <Button color="secondary" onClick={signInFunc}>
-                    Retry
+            <div className="flex w-full justify-center">{icon}</div>
+            <RateLimitCountdown secondsRemaining={secondsRemaining} />
+            <div className={state === State.Failure ? "" : "hidden"}>
+                <Button variant={"ghost"} color={"secondary"} onClick={handleSignIn}>
+                    {translate("Retry")}
                 </Button>
             </div>
         </MethodContainer>
@@ -112,11 +336,3 @@ const PushNotificationMethod = function (props: Props) {
 };
 
 export default PushNotificationMethod;
-
-const useStyles = makeStyles((theme) => ({
-    icon: {
-        width: "64px",
-        height: "64px",
-        display: "inline-block",
-    },
-}));

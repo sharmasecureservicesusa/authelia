@@ -1,78 +1,139 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
 	"context"
 	"fmt"
 	"log"
+	"net/url"
+	"regexp"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/suite"
 )
 
-type OneFactorSuite struct {
-	*SeleniumSuite
+type OneFactorScenario struct {
+	*RodSuite
 }
 
-func NewOneFactorScenario() *OneFactorSuite {
-	return &OneFactorSuite{
-		SeleniumSuite: new(SeleniumSuite),
+func New1FAScenario() *OneFactorScenario {
+	return &OneFactorScenario{
+		RodSuite: NewRodSuite(""),
 	}
 }
 
-func (s *OneFactorSuite) SetupSuite() {
-	wds, err := StartWebDriver()
-
+func (s *OneFactorScenario) SetupSuite() {
+	browser, err := NewRodSession(RodSessionWithCredentials(s))
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	s.WebDriverSession = wds
+	s.RodSession = browser
 }
 
-func (s *OneFactorSuite) TearDownSuite() {
-	err := s.WebDriverSession.Stop()
-
+func (s *OneFactorScenario) TearDownSuite() {
+	err := s.Stop()
 	if err != nil {
 		log.Fatal(err)
 	}
 }
 
-func (s *OneFactorSuite) SetupTest() {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	s.doLogout(ctx, s.T())
-	s.doVisit(s.T(), HomeBaseURL)
-	s.verifyIsHome(ctx, s.T())
+func (s *OneFactorScenario) SetupTest() {
+	s.doSetupTest(HomeBaseURL)
 }
 
-func (s *OneFactorSuite) TestShouldAuthorizeSecretAfterOneFactor() {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+func (s *OneFactorScenario) TearDownTest() {
+	s.collectCoverage(s.Page)
+	s.MustClose()
+}
+
+func (s *OneFactorScenario) TestShouldNotAuthorizeSecretBeforeOneFactor() {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
 
 	targetURL := fmt.Sprintf("%s/secret.html", SingleFactorBaseURL)
-	s.doLoginOneFactor(ctx, s.T(), "john", "password", false, targetURL)
-	s.verifySecretAuthorized(ctx, s.T())
+
+	s.doVisit(s.T(), s.Context(ctx), targetURL)
+
+	s.verifyIsFirstFactorPage(s.T(), s.Context(ctx))
+
+	raw := GetLoginPortalURL(BaseDomain)
+
+	expected, err := url.ParseRequestURI(raw)
+	s.Assert().NoError(err)
+	s.Require().NotNil(expected)
+
+	query := expected.Query()
+
+	query.Set("rd", targetURL)
+
+	expected.RawQuery = query.Encode()
+
+	rx := regexp.MustCompile(fmt.Sprintf(`^%s(&rm=GET)?$`, regexp.QuoteMeta(expected.String())))
+
+	s.verifyURLIsRegexp(s.T(), s.Context(ctx), rx)
 }
 
-func (s *OneFactorSuite) TestShouldRedirectToSecondFactor() {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+func (s *OneFactorScenario) TestShouldAuthorizeSecretAfterOneFactor() {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 
-	targetURL := fmt.Sprintf("%s/secret.html", AdminBaseURL)
-	s.doLoginOneFactor(ctx, s.T(), "john", "password", false, targetURL)
-	s.verifyIsSecondFactorPage(ctx, s.T())
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
+
+	targetURL := fmt.Sprintf("%s/secret.html", SingleFactorBaseURL)
+	s.doLoginOneFactor(s.T(), s.Context(ctx), "john", "password", false, BaseDomain, targetURL)
+	s.verifySecretAuthorized(s.T(), s.Page)
 }
 
-func (s *OneFactorSuite) TestShouldDenyAccessOnBadPassword() {
+func (s *OneFactorScenario) TestShouldRedirectToSecondFactor() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
 
 	targetURL := fmt.Sprintf("%s/secret.html", AdminBaseURL)
-	s.doLoginOneFactor(ctx, s.T(), "john", "bad-password", false, targetURL)
-	s.verifyIsFirstFactorPage(ctx, s.T())
-	s.verifyNotificationDisplayed(ctx, s.T(), "Incorrect username or password.")
+	s.doLoginOneFactor(s.T(), s.Context(ctx), "john", "password", false, BaseDomain, targetURL)
+	s.verifyIsSecondFactorPage(s.T(), s.Context(ctx))
+}
+
+func (s *OneFactorScenario) TestShouldDenyAccessOnBadPassword() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
+
+	targetURL := fmt.Sprintf("%s/secret.html", AdminBaseURL)
+	s.doLoginOneFactor(s.T(), s.Context(ctx), "john", "bad-password", false, BaseDomain, targetURL)
+	s.verifyIsFirstFactorPage(s.T(), s.Context(ctx))
+	s.verifyNotificationDisplayed(s.T(), s.Context(ctx), "Incorrect username or password")
+}
+
+func (s *OneFactorScenario) TestShouldDenyAccessOnForbidden() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
+
+	targetURL := fmt.Sprintf("%s/secret.html", DenyBaseURL)
+	s.doVisit(s.T(), s.Context(ctx), targetURL)
+
+	s.verifyIsDeny(s.T(), s.Context(ctx))
 }
 
 func TestRunOneFactor(t *testing.T) {
@@ -80,5 +141,5 @@ func TestRunOneFactor(t *testing.T) {
 		t.Skip("skipping suite test in short mode")
 	}
 
-	suite.Run(t, NewOneFactorScenario())
+	suite.Run(t, New1FAScenario())
 }

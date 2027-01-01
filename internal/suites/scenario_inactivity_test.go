@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
@@ -7,111 +11,132 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
 
+const shortTimeoutsCookieExpiration = 10 * time.Second
+
 type InactivityScenario struct {
-	*SeleniumSuite
-	secret string
+	*RodSuite
 }
 
 func NewInactivityScenario() *InactivityScenario {
 	return &InactivityScenario{
-		SeleniumSuite: new(SeleniumSuite),
+		RodSuite: NewRodSuite(""),
 	}
 }
 
 func (s *InactivityScenario) SetupSuite() {
-	wds, err := StartWebDriver()
-
+	browser, err := NewRodSession(RodSessionWithCredentials(s))
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	s.WebDriverSession = wds
+	s.RodSession = browser
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+
+		s.collectCoverage(s.Page)
+		s.MustClose()
+	}()
+
+	s.Page = s.doCreateTab(s.T(), HomeBaseURL)
 	targetURL := fmt.Sprintf("%s/secret.html", AdminBaseURL)
-	s.secret = s.doRegisterAndLogin2FA(ctx, s.T(), "john", "password", false, targetURL)
-	s.verifySecretAuthorized(ctx, s.T())
+	s.doRegisterTOTPAndLogin2FA(s.T(), s.Context(ctx), "john", "password", false, targetURL)
+	s.verifySecretAuthorized(s.T(), s.Context(ctx))
 }
 
 func (s *InactivityScenario) TearDownSuite() {
-	err := s.WebDriverSession.Stop()
-
+	err := s.Stop()
 	if err != nil {
 		log.Fatal(err)
 	}
 }
 
 func (s *InactivityScenario) SetupTest() {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	s.doSetupTest(HomeBaseURL)
+}
 
-	s.doLogout(ctx, s.T())
-	s.doVisit(s.T(), HomeBaseURL)
-	s.verifyIsHome(ctx, s.T())
+func (s *InactivityScenario) TearDownTest() {
+	s.collectCoverage(s.Page)
+	s.MustClose()
 }
 
 func (s *InactivityScenario) TestShouldRequireReauthenticationAfterInactivityPeriod() {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
 
 	targetURL := fmt.Sprintf("%s/secret.html", AdminBaseURL)
 
-	s.doLoginTwoFactor(ctx, s.T(), "john", "password", false, s.secret, "")
-	s.doVisit(s.T(), HomeBaseURL)
-	s.verifyIsHome(ctx, s.T())
+	s.doLoginSecondFactorTOTP(s.T(), s.Context(ctx), "john", "password", false, "")
+	s.doVisit(s.T(), s.Context(ctx), HomeBaseURL)
+	s.verifyIsHome(s.T(), s.Context(ctx))
 
 	time.Sleep(6 * time.Second)
 
-	s.doVisit(s.T(), targetURL)
-	s.verifyIsFirstFactorPage(ctx, s.T())
+	s.doVisit(s.T(), s.Context(ctx), targetURL)
+	s.verifyIsFirstFactorPage(s.T(), s.Context(ctx))
 }
 
 func (s *InactivityScenario) TestShouldRequireReauthenticationAfterCookieExpiration() {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
 
 	targetURL := fmt.Sprintf("%s/secret.html", AdminBaseURL)
 
-	s.doLoginTwoFactor(ctx, s.T(), "john", "password", false, s.secret, "")
+	s.doLoginSecondFactorTOTP(s.T(), s.Context(ctx), "john", "password", false, "")
+
+	loggedInAt := time.Now()
 
 	for i := 0; i < 3; i++ {
-		s.doVisit(s.T(), HomeBaseURL)
-		s.verifyIsHome(ctx, s.T())
+		s.doVisit(s.T(), s.Context(ctx), HomeBaseURL)
+		s.verifyIsHome(s.T(), s.Context(ctx))
 
 		time.Sleep(2 * time.Second)
 
-		s.doVisit(s.T(), targetURL)
-		s.verifySecretAuthorized(ctx, s.T())
+		s.doVisit(s.T(), s.Context(ctx), targetURL)
+		s.verifySecretAuthorized(s.T(), s.Context(ctx))
 	}
 
-	s.doVisit(s.T(), HomeBaseURL)
-	s.verifyIsHome(ctx, s.T())
+	if remaining := shortTimeoutsCookieExpiration + time.Second - time.Since(loggedInAt); remaining > 0 {
+		time.Sleep(remaining)
+	}
 
-	time.Sleep(2 * time.Second)
-
-	s.doVisit(s.T(), targetURL)
-	s.verifyIsFirstFactorPage(ctx, s.T())
+	require.NoError(s.T(), s.Context(ctx).Reload())
+	s.verifyIsFirstFactorPage(s.T(), s.Context(ctx))
 }
 
 func (s *InactivityScenario) TestShouldDisableCookieExpirationAndInactivity() {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+
+	defer func() {
+		cancel()
+		s.collectScreenshot(ctx.Err(), s.Page)
+	}()
 
 	targetURL := fmt.Sprintf("%s/secret.html", AdminBaseURL)
 
-	s.doLoginTwoFactor(ctx, s.T(), "john", "password", true, s.secret, "")
-	s.doVisit(s.T(), HomeBaseURL)
-	s.verifyIsHome(ctx, s.T())
+	s.doLoginSecondFactorTOTP(s.T(), s.Context(ctx), "john", "password", true, "")
+	s.doVisit(s.T(), s.Context(ctx), HomeBaseURL)
+	s.verifyIsHome(s.T(), s.Context(ctx))
 
 	time.Sleep(10 * time.Second)
 
-	s.doVisit(s.T(), targetURL)
-	s.verifySecretAuthorized(ctx, s.T())
+	s.doVisit(s.T(), s.Context(ctx), targetURL)
+	s.verifySecretAuthorized(s.T(), s.Context(ctx))
 }
 
 func TestInactivityScenario(t *testing.T) {

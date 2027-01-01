@@ -1,28 +1,55 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
+	"github.com/go-rod/rod"
 	"github.com/stretchr/testify/suite"
-	"github.com/tebeka/selenium"
 )
 
-// SeleniumSuite is a selenium suite.
-type SeleniumSuite struct {
+// NewRodSuite returns a new *RodSuite with the given name.
+func NewRodSuite(name string) *RodSuite {
+	return &RodSuite{
+		BaseSuite: &BaseSuite{
+			Name: name,
+		},
+		RodSuiteCredentialsProvider: NewRodSuiteCredentials(),
+	}
+}
+
+// RodSuite is a go-rod suite.
+type RodSuite struct {
+	*BaseSuite
+
+	*RodSession
+	*rod.Page
+
+	RodSuiteCredentialsProvider
+}
+
+// MustClose closes the page when the suite has one. It shadows the method promoted from the embedded
+// page so that a teardown following a setup which failed before the tab was created closes nothing
+// instead of dereferencing a page that was never assigned.
+func (s *RodSuite) MustClose() {
+	if s.Page == nil {
+		return
+	}
+
+	s.Page.MustClose()
+}
+
+// BaseSuite is the base suite which every suite embeds.
+type BaseSuite struct {
 	suite.Suite
 
-	*WebDriverSession
+	Name string
 }
 
 // CommandSuite is a command line interface suite.
 type CommandSuite struct {
-	suite.Suite
-
-	testArg     string //nolint:structcheck // TODO: Remove when bug fixed: https://github.com/golangci/golangci-lint/issues/537.
-	coverageArg string //nolint:structcheck // TODO: Remove when bug fixed: https://github.com/golangci/golangci-lint/issues/537.
+	*BaseSuite
 
 	*DockerEnvironment
-}
-
-// WebDriver return the webdriver of the suite.
-func (s *SeleniumSuite) WebDriver() selenium.WebDriver {
-	return s.WebDriverSession.WebDriver
 }

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
@@ -7,23 +11,29 @@ import (
 )
 
 type ActiveDirectorySuite struct {
-	*SeleniumSuite
+	*RodSuite
 }
 
 func NewActiveDirectorySuite() *ActiveDirectorySuite {
-	return &ActiveDirectorySuite{SeleniumSuite: new(SeleniumSuite)}
+	return &ActiveDirectorySuite{
+		RodSuite: NewRodSuite(activedirectorySuiteName),
+	}
 }
 
-func (s *ActiveDirectorySuite) TestOneFactorScenario() {
-	suite.Run(s.T(), NewOneFactorScenario())
+func (s *ActiveDirectorySuite) Test1FAScenario() {
+	suite.Run(s.T(), New1FAScenario())
 }
 
-func (s *ActiveDirectorySuite) TestTwoFactorScenario() {
-	suite.Run(s.T(), NewTwoFactorScenario())
+func (s *ActiveDirectorySuite) Test2FATOTPScenario() {
+	suite.Run(s.T(), New2FATOTPScenario())
 }
 
 func (s *ActiveDirectorySuite) TestResetPassword() {
 	suite.Run(s.T(), NewResetPasswordScenario())
+}
+
+func (s *ActiveDirectorySuite) TestChangePasswordScenario() {
+	suite.Run(s.T(), NewChangePasswordScenario(NewPasswordChangeRequiredActiveDirectoryBackend()))
 }
 
 func (s *ActiveDirectorySuite) TestPasswordComplexity() {
@@ -32,6 +42,10 @@ func (s *ActiveDirectorySuite) TestPasswordComplexity() {
 
 func (s *ActiveDirectorySuite) TestSigninEmailScenario() {
 	suite.Run(s.T(), NewSigninEmailScenario())
+}
+
+func (s *ActiveDirectorySuite) TestUserManagement() {
+	suite.Run(s.T(), NewUserManagementAPIScenario())
 }
 
 func TestActiveDirectorySuite(t *testing.T) {

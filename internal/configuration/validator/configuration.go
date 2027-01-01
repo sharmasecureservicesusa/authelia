@@ -1,85 +1,170 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package validator
 
 import (
+	"context"
+	"crypto/tls"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
+	"time"
 
-	"github.com/authelia/authelia/internal/configuration/schema"
-	"github.com/authelia/authelia/internal/utils"
+	"github.com/authelia/authelia/v4/internal/configuration/schema"
+	"github.com/authelia/authelia/v4/internal/utils"
 )
 
-var defaultPort = 9091
-
 // ValidateConfiguration and adapt the configuration read from file.
-//nolint:gocyclo // This function is likely to always have lots of if/else statements, as long as we keep the flow clean it should be understandable.
-func ValidateConfiguration(configuration *schema.Configuration, validator *schema.StructValidator) {
-	if configuration.Host == "" {
-		configuration.Host = "0.0.0.0"
+func ValidateConfiguration(config *schema.Configuration, validator *schema.StructValidator, opts ...func(ctx *ValidateCtx)) {
+	var err error
+
+	ctx := NewValidateCtx()
+
+	for _, opt := range opts {
+		opt(ctx)
 	}
 
-	if configuration.Port == 0 {
-		configuration.Port = defaultPort
-	}
+	if config.CertificatesDirectory != "" {
+		var info os.FileInfo
 
-	if configuration.TLSKey != "" && configuration.TLSCert == "" {
-		validator.Push(fmt.Errorf("No TLS certificate provided, please check the \"tls_cert\" which has been configured"))
-	} else if configuration.TLSKey == "" && configuration.TLSCert != "" {
-		validator.Push(fmt.Errorf("No TLS key provided, please check the \"tls_key\" which has been configured"))
-	}
-
-	if configuration.CertificatesDirectory != "" {
-		info, err := os.Stat(configuration.CertificatesDirectory)
-		if err != nil {
-			validator.Push(fmt.Errorf("Error checking certificate directory: %v", err))
+		if info, err = os.Stat(config.CertificatesDirectory); err != nil {
+			validator.Push(fmt.Errorf("the location 'certificates_directory' could not be inspected: %w", err))
 		} else if !info.IsDir() {
-			validator.Push(fmt.Errorf("The path %s specified for certificate_directory is not a directory", configuration.CertificatesDirectory))
+			validator.Push(fmt.Errorf("the location 'certificates_directory' refers to '%s' is not a directory", config.CertificatesDirectory))
 		}
 	}
 
-	if configuration.JWTSecret == "" {
-		validator.Push(fmt.Errorf("Provide a JWT secret using \"jwt_secret\" key"))
+	validateDefault2FAMethod(config, validator)
+
+	ValidateAdministration(config, validator)
+
+	ValidateTheme(config, validator)
+
+	ValidateLog(config, validator)
+
+	ValidateDuo(config, validator)
+
+	ValidateTOTP(config, validator)
+
+	ValidateWebAuthn(config, validator)
+
+	validateAdministrationElevatedSessionSecondFactor(config, validator)
+
+	ValidateIdentityValidation(config, validator)
+
+	ValidateAuthenticationBackend(config, validator)
+
+	ValidateDefinitions(config, validator)
+
+	validateAuthenticationBackendPasswordChange(config, validator)
+
+	ValidateAccessControl(config, validator)
+
+	ValidateRules(config, validator)
+
+	ValidateSession(config, validator)
+
+	ValidateCache(config, validator)
+
+	ValidateRegulation(config, validator)
+
+	ValidateServer(config, validator)
+
+	ValidateTelemetry(config, validator)
+
+	ValidateStorage(config.Storage, validator)
+
+	ValidateNotifier(&config.Notifier, validator)
+
+	ValidateIdentityProviders(ctx, config, validator)
+
+	ValidateNTP(config, validator)
+
+	ValidatePasswordPolicy(&config.PasswordPolicy, validator)
+
+	ValidatePrivacyPolicy(&config.PrivacyPolicy, validator)
+}
+
+func validateDefault2FAMethod(config *schema.Configuration, validator *schema.StructValidator) {
+	if config.Default2FAMethod == "" {
+		return
 	}
 
-	if configuration.DefaultRedirectionURL != "" {
-		err := utils.IsStringAbsURL(configuration.DefaultRedirectionURL)
-		if err != nil {
-			validator.Push(fmt.Errorf("Value for \"default_redirection_url\" is invalid: %+v", err))
+	if !utils.IsStringInSlice(config.Default2FAMethod, validDefault2FAMethods) {
+		validator.Push(fmt.Errorf(errFmtInvalidDefault2FAMethod, utils.StringJoinOr(validDefault2FAMethods), config.Default2FAMethod))
+
+		return
+	}
+
+	var enabledMethods []string
+
+	if !config.TOTP.Disable {
+		enabledMethods = append(enabledMethods, "totp")
+	}
+
+	if !config.WebAuthn.Disable {
+		enabledMethods = append(enabledMethods, "webauthn")
+	}
+
+	if !config.DuoAPI.Disable {
+		enabledMethods = append(enabledMethods, "mobile_push")
+	}
+
+	if !utils.IsStringInSlice(config.Default2FAMethod, enabledMethods) {
+		validator.Push(fmt.Errorf(errFmtInvalidDefault2FAMethodDisabled, utils.StringJoinOr(enabledMethods), config.Default2FAMethod))
+	}
+}
+
+// NewValidateCtx returns a new *ValidateCtx.
+func NewValidateCtx() *ValidateCtx {
+	return &ValidateCtx{
+		Context: context.Background(),
+	}
+}
+
+// ValidateCtx is the context used during configuration validation.
+type ValidateCtx struct {
+	client *http.Client
+
+	tlsconfig *tls.Config
+
+	cacheSectorIdentifierURIs map[string][]string
+	cacheLogoURIProbes        map[string]error
+
+	context.Context
+}
+
+// GetHTTPClient returns the [http.Client] used during configuration validation.
+func (ctx *ValidateCtx) GetHTTPClient() (client *http.Client) {
+	if ctx.client == nil {
+		dialer := &net.Dialer{
+			Timeout:   5 * time.Second,
+			KeepAlive: 30 * time.Second,
 		}
+
+		transport := &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           dialer.DialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          100,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+			TLSClientConfig:       ctx.tlsconfig,
+		}
+
+		ctx.client = &http.Client{Transport: transport}
 	}
 
-	ValidateTheme(configuration, validator)
+	return ctx.client
+}
 
-	if configuration.TOTP == nil {
-		configuration.TOTP = &schema.DefaultTOTPConfiguration
+// WithTLSConfig returns a function which sets the [tls.Config] of a ValidateCtx.
+func WithTLSConfig(config *tls.Config) func(ctx *ValidateCtx) {
+	return func(ctx *ValidateCtx) {
+		ctx.tlsconfig, ctx.client = config, nil
 	}
-
-	ValidateLogging(configuration, validator)
-
-	ValidateTOTP(configuration.TOTP, validator)
-
-	ValidateAuthenticationBackend(&configuration.AuthenticationBackend, validator)
-
-	ValidateAccessControl(&configuration.AccessControl, validator)
-
-	ValidateRules(configuration.AccessControl, validator)
-
-	ValidateSession(&configuration.Session, validator)
-
-	if configuration.Regulation == nil {
-		configuration.Regulation = &schema.DefaultRegulationConfiguration
-	}
-
-	ValidateRegulation(configuration.Regulation, validator)
-
-	ValidateServer(&configuration.Server, validator)
-
-	ValidateStorage(configuration.Storage, validator)
-
-	if configuration.Notifier == nil {
-		validator.Push(fmt.Errorf("A notifier configuration must be provided"))
-	} else {
-		ValidateNotifier(configuration.Notifier, validator)
-	}
-
-	ValidateIdentityProviders(&configuration.IdentityProviders, validator)
 }

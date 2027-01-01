@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
@@ -7,19 +11,21 @@ import (
 )
 
 type LDAPSuite struct {
-	*SeleniumSuite
+	*RodSuite
 }
 
 func NewLDAPSuite() *LDAPSuite {
-	return &LDAPSuite{SeleniumSuite: new(SeleniumSuite)}
+	return &LDAPSuite{
+		RodSuite: NewRodSuite(ldapSuiteName),
+	}
 }
 
-func (s *LDAPSuite) TestOneFactorScenario() {
-	suite.Run(s.T(), NewOneFactorScenario())
+func (s *LDAPSuite) Test1FAScenario() {
+	suite.Run(s.T(), New1FAScenario())
 }
 
-func (s *LDAPSuite) TestTwoFactorScenario() {
-	suite.Run(s.T(), NewTwoFactorScenario())
+func (s *LDAPSuite) Test2FATOTPScenario() {
+	suite.Run(s.T(), New2FATOTPScenario())
 }
 
 func (s *LDAPSuite) TestResetPassword() {
@@ -32,6 +38,22 @@ func (s *LDAPSuite) TestPasswordComplexity() {
 
 func (s *LDAPSuite) TestSigninEmailScenario() {
 	suite.Run(s.T(), NewSigninEmailScenario())
+}
+
+func (s *LDAPSuite) TestChangePasswordScenario() {
+	suite.Run(s.T(), NewChangePasswordScenario(NewPasswordChangeRequiredLDAPBackend()))
+}
+
+func (s *LDAPSuite) TestUserManagementOpenLDAPScenario() {
+	suite.Run(s.T(), NewUserManagementAPIScenario())
+}
+
+func (s *LDAPSuite) TestGroupManagementScenario() {
+	suite.Run(s.T(), NewGroupManagementAPIScenario())
+}
+
+func (s *LDAPSuite) TestUserManagementUIScenario() {
+	suite.Run(s.T(), NewUserManagementUIScenario())
 }
 
 func TestLDAPSuite(t *testing.T) {

@@ -1,52 +1,52 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
-	"context"
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	"github.com/go-rod/rod"
 )
 
-func (wds *WebDriverSession) doInitiatePasswordReset(ctx context.Context, t *testing.T, username string) {
-	err := wds.WaitElementLocatedByID(ctx, t, "reset-password-button").Click()
-	require.NoError(t, err)
-	// Fill in username
-	err = wds.WaitElementLocatedByID(ctx, t, "username-textfield").SendKeys(username)
-	require.NoError(t, err)
-	// And click on the reset button
-	err = wds.WaitElementLocatedByID(ctx, t, "reset-button").Click()
-	require.NoError(t, err)
+func (rs *RodSession) doInitiatePasswordReset(t *testing.T, page *rod.Page, username string) {
+	rs.ClickElementLocatedByID(t, page, "reset-password-button")
+
+	rs.WaitElementLocatedByID(t, page, "reset-password-step1-stage")
+
+	rs.TypeElementLocatedByID(t, page, "username-textfield", username)
+
+	rs.ClickElementLocatedByID(t, page, "reset-button")
 }
 
-func (wds *WebDriverSession) doCompletePasswordReset(ctx context.Context, t *testing.T, newPassword1, newPassword2 string) {
-	link := doGetLinkFromLastMail(t)
-	wds.doVisit(t, link)
+func (rs *RodSession) doCompletePasswordReset(t *testing.T, page *rod.Page, newPassword1, newPassword2 string) {
+	link := doGetResetPasswordJWTLinkFromLastEmail(t)
+	rs.doVisit(t, page, link)
 
-	err := wds.WaitElementLocatedByID(ctx, t, "password1-textfield").SendKeys(newPassword1)
-	require.NoError(t, err)
-	err = wds.WaitElementLocatedByID(ctx, t, "password2-textfield").SendKeys(newPassword2)
-	require.NoError(t, err)
-	err = wds.WaitElementLocatedByID(ctx, t, "reset-button").Click()
-	require.NoError(t, err)
+	rs.TypeElementLocatedByID(t, page, "password1-textfield", newPassword1)
+	rs.TypeElementLocatedByID(t, page, "password2-textfield", newPassword2)
+
+	rs.ClickElementLocatedByID(t, page, "reset-button")
 }
 
-func (wds *WebDriverSession) doSuccessfullyCompletePasswordReset(ctx context.Context, t *testing.T, newPassword1, newPassword2 string) {
-	wds.doCompletePasswordReset(ctx, t, newPassword1, newPassword2)
-	wds.verifyIsFirstFactorPage(ctx, t)
+func (rs *RodSession) doSuccessfullyCompletePasswordReset(t *testing.T, page *rod.Page, newPassword1, newPassword2 string) {
+	rs.doCompletePasswordReset(t, page, newPassword1, newPassword2)
+	rs.verifyIsFirstFactorPage(t, page)
 }
 
-func (wds *WebDriverSession) doUnsuccessfulPasswordReset(ctx context.Context, t *testing.T, newPassword1, newPassword2 string) {
-	wds.doCompletePasswordReset(ctx, t, newPassword1, newPassword2)
+func (rs *RodSession) doUnsuccessfulPasswordReset(t *testing.T, page *rod.Page, newPassword1, newPassword2 string) {
+	rs.doCompletePasswordReset(t, page, newPassword1, newPassword2)
+	rs.verifyNotificationDisplayed(t, page, "Your supplied password does not meet the password policy requirements")
 }
 
-func (wds *WebDriverSession) doResetPassword(ctx context.Context, t *testing.T, username, newPassword1, newPassword2 string, unsuccessful bool) {
-	wds.doInitiatePasswordReset(ctx, t, username)
-	// then wait for the "email sent notification"
-	wds.verifyMailNotificationDisplayed(ctx, t)
+func (rs *RodSession) doResetPassword(t *testing.T, page *rod.Page, username, newPassword1, newPassword2 string, unsuccessful bool) {
+	rs.doInitiatePasswordReset(t, page, username)
+	rs.verifyMailNotificationDisplayed(t, page)
 
 	if unsuccessful {
-		wds.doUnsuccessfulPasswordReset(ctx, t, newPassword1, newPassword2)
+		rs.doUnsuccessfulPasswordReset(t, page, newPassword1, newPassword2)
 	} else {
-		wds.doSuccessfullyCompletePasswordReset(ctx, t, newPassword1, newPassword2)
+		rs.doSuccessfullyCompletePasswordReset(t, page, newPassword1, newPassword2)
 	}
 }

@@ -1,65 +1,117 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package suites
 
 import (
-	"context"
 	"testing"
 	"time"
 
+	"github.com/go-rod/rod"
 	"github.com/stretchr/testify/require"
 )
 
-func (wds *WebDriverSession) doFillLoginPageAndClick(ctx context.Context, t *testing.T, username, password string, keepMeLoggedIn bool) {
-	usernameElement := wds.WaitElementLocatedByID(ctx, t, "username-textfield")
-	err := usernameElement.SendKeys(username)
-	require.NoError(t, err)
+const fillFieldAttempts = 10
 
-	passwordElement := wds.WaitElementLocatedByID(ctx, t, "password-textfield")
-	err = passwordElement.SendKeys(password)
+func (rs *RodSession) doFillFieldUntilSet(t *testing.T, element *rod.Element, value string) {
+	var (
+		text string
+		err  error
+	)
+
+	for i := 0; i < fillFieldAttempts; i++ {
+		if err = element.SelectAllText(); err != nil {
+			break
+		}
+
+		if err = element.Input(value); err != nil {
+			break
+		}
+
+		if text, err = element.Text(); err != nil {
+			break
+		}
+
+		if text == value {
+			return
+		}
+	}
+
 	require.NoError(t, err)
+	require.Equal(t, value, text)
+}
+
+func (rs *RodSession) doFillLoginPageAndClick(t *testing.T, page *rod.Page, username, password string, keepMeLoggedIn bool) {
+	usernameElement := rs.WaitElementLocatedByID(t, page, "username-textfield")
+	passwordElement := rs.WaitElementLocatedByID(t, page, "password-textfield")
+	rs.doFillFieldUntilSet(t, usernameElement, username)
+	rs.doFillFieldUntilSet(t, passwordElement, password)
 
 	if keepMeLoggedIn {
-		keepMeLoggedInElement := wds.WaitElementLocatedByID(ctx, t, "remember-checkbox")
-		err = keepMeLoggedInElement.Click()
-		require.NoError(t, err)
+		rs.ClickElementLocatedByID(t, page, "remember-checkbox")
 	}
 
-	buttonElement := wds.WaitElementLocatedByID(ctx, t, "sign-in-button")
-	err = buttonElement.Click()
-	require.NoError(t, err)
+	rs.ClickElementLocatedByID(t, page, "sign-in-button")
 }
 
-// Login 1FA.
-func (wds *WebDriverSession) doLoginOneFactor(ctx context.Context, t *testing.T, username, password string, keepMeLoggedIn bool, targetURL string) {
-	wds.doVisitLoginPage(ctx, t, targetURL)
-	wds.doFillLoginPageAndClick(ctx, t, username, password, keepMeLoggedIn)
+func (rs *RodSession) doFillPasswordAndClick(t *testing.T, page *rod.Page, password string) {
+	element := rs.WaitElementLocatedByID(t, page, "password-textfield")
+
+	rs.doFillFieldUntilSet(t, element, password)
+
+	rs.ClickElementLocatedByID(t, page, "sign-in-button")
 }
 
-// Login 1FA and 2FA subsequently (must already be registered).
-func (wds *WebDriverSession) doLoginTwoFactor(ctx context.Context, t *testing.T, username, password string, keepMeLoggedIn bool, otpSecret, targetURL string) {
-	wds.doLoginOneFactor(ctx, t, username, password, keepMeLoggedIn, targetURL)
-	wds.verifyIsSecondFactorPage(ctx, t)
-	wds.doValidateTOTP(ctx, t, otpSecret)
-	// timeout when targetURL is not defined to prevent a show stopping redirect when visiting a protected domain
+func (rs *RodSession) doLoginOneFactor(t *testing.T, page *rod.Page, username, password string, keepMeLoggedIn bool, domain, targetURL string) {
+	rs.doVisitLoginPage(t, page, domain, targetURL)
+	rs.doFillLoginPageAndClick(t, page, username, password, keepMeLoggedIn)
+}
+
+func (rs *RodSession) doLoginPasskey(t *testing.T, page *rod.Page, keepMeLoggedIn bool, domain, targetURL string) {
+	rs.doVisitLoginPage(t, page, domain, targetURL)
+
+	rs.ClickElementLocatedByID(t, page, "passkey-sign-in-button")
+
+	rs.doAnswerPasskeyRememberMe(t, page, keepMeLoggedIn)
+}
+
+func (rs *RodSession) doAnswerPasskeyRememberMe(t *testing.T, page *rod.Page, keepMeLoggedIn bool) {
+	id := "dialog-remember-me-no"
+
+	if keepMeLoggedIn {
+		id = "dialog-remember-me-yes"
+	}
+
+	rs.ClickElementLocatedByID(t, page, id)
+}
+
+func (rs *RodSession) doLoginSecondFactorTOTP(t *testing.T, page *rod.Page, username, password string, keepMeLoggedIn bool, targetURL string) {
+	rs.doLoginOneFactor(t, page, username, password, keepMeLoggedIn, BaseDomain, targetURL)
+	rs.verifyIsSecondFactorPage(t, page)
+	rs.doValidateTOTP(t, page, username)
+	// wait for requests to settle when targetURL is not defined to prevent a show stopping redirect when visiting a protected domain.
 	if targetURL == "" {
-		time.Sleep(1 * time.Second)
+		page.WaitRequestIdle(time.Second, nil, nil, nil)()
 	}
 }
 
-// Login 1FA and register 2FA.
-func (wds *WebDriverSession) doLoginAndRegisterTOTP(ctx context.Context, t *testing.T, username, password string, keepMeLoggedIn bool) string {
-	wds.doLoginOneFactor(ctx, t, username, password, keepMeLoggedIn, "")
-	secret := wds.doRegisterTOTP(ctx, t)
-	wds.doVisit(t, GetLoginBaseURL())
-	wds.verifyIsSecondFactorPage(ctx, t)
+func (rs *RodSession) doLoginAndRegisterTOTP(t *testing.T, page *rod.Page, username, password string, keepMeLoggedIn bool) { //nolint:unparam
+	rs.doLoginOneFactor(t, page, username, password, keepMeLoggedIn, BaseDomain, "")
+	rs.doOpenSettingsAndRegisterTOTP(t, page, username)
 
-	return secret
+	rs.verifyIsSecondFactorPage(t, page)
 }
 
-// Register a user with TOTP, logout and then authenticate until TOTP-2FA.
-func (wds *WebDriverSession) doRegisterAndLogin2FA(ctx context.Context, t *testing.T, username, password string, keepMeLoggedIn bool, targetURL string) string { //nolint:unparam
-	// Register TOTP secret and logout.
-	secret := wds.doRegisterThenLogout(ctx, t, username, password)
-	wds.doLoginTwoFactor(ctx, t, username, password, keepMeLoggedIn, secret, targetURL)
+func (rs *RodSession) doRegisterTOTPAndLogin2FA(t *testing.T, page *rod.Page, username, password string, keepMeLoggedIn bool, targetURL string) { //nolint:unparam
+	rs.doLoginAndRegisterTOTPThenLogout(t, page, username, password)
+	rs.doLoginSecondFactorTOTP(t, page, username, password, keepMeLoggedIn, targetURL)
+}
 
-	return secret
+func (rs *RodSession) doLoginAndRegisterWebAuthn(t *testing.T, page *rod.Page, username, password string, keepMeLoggedIn bool) {
+	rs.doLoginOneFactor(t, page, username, password, keepMeLoggedIn, BaseDomain, "")
+	require.Greater(t, len(rs.GetWebAuthnAuthenticatorID()), 0)
+	rs.doWebAuthnCredentialRegisterAfterVisitSettings(t, page, "testing")
+
+	rs.verifyIsSecondFactorPage(t, page)
 }

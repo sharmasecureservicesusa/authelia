@@ -1,33 +1,40 @@
+// SPDX-FileCopyrightText: 2026 Authelia
+//
+// SPDX-License-Identifier: Apache-2.0
+
 package validator
 
 import (
+	"errors"
 	"fmt"
 
-	"github.com/authelia/authelia/internal/configuration/schema"
-	"github.com/authelia/authelia/internal/utils"
+	"github.com/authelia/authelia/v4/internal/configuration/schema"
 )
 
 // ValidateRegulation validates and update regulator configuration.
-func ValidateRegulation(configuration *schema.RegulationConfiguration, validator *schema.StructValidator) {
-	if configuration.FindTime == "" {
-		configuration.FindTime = schema.DefaultRegulationConfiguration.FindTime // 2 min
+func ValidateRegulation(config *schema.Configuration, validator *schema.StructValidator) {
+	if len(config.Regulation.Modes) == 0 {
+		config.Regulation.Modes = schema.DefaultRegulationConfiguration.Modes
+	} else {
+		for _, mode := range config.Regulation.Modes {
+			switch mode {
+			case "ip", "user":
+				break
+			default:
+				validator.Push(fmt.Errorf(errFmtRegulationInvalidMode, mode))
+			}
+		}
 	}
 
-	if configuration.BanTime == "" {
-		configuration.BanTime = schema.DefaultRegulationConfiguration.BanTime // 5 min
+	if config.Regulation.FindTime <= 0 {
+		config.Regulation.FindTime = schema.DefaultRegulationConfiguration.FindTime // 2 min.
 	}
 
-	findTime, err := utils.ParseDurationString(configuration.FindTime)
-	if err != nil {
-		validator.Push(fmt.Errorf("Error occurred parsing regulation find_time string: %s", err))
+	if config.Regulation.BanTime <= 0 {
+		config.Regulation.BanTime = schema.DefaultRegulationConfiguration.BanTime // 5 min.
 	}
 
-	banTime, err := utils.ParseDurationString(configuration.BanTime)
-	if err != nil {
-		validator.Push(fmt.Errorf("Error occurred parsing regulation ban_time string: %s", err))
-	}
-
-	if findTime > banTime {
-		validator.Push(fmt.Errorf("find_time cannot be greater than ban_time"))
+	if config.Regulation.FindTime > config.Regulation.BanTime {
+		validator.Push(errors.New(errFmtRegulationFindTimeGreaterThanBanTime))
 	}
 }
